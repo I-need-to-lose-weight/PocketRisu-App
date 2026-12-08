@@ -1,0 +1,466 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		093147D2365F4247EE3A4FCE /* GenerationLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C627B6E140CEE441CF44F28 /* GenerationLiveActivity.swift */; };
+		0A132558CFC760660F639123 /* PocketRisuApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3E58EDE03C8BBEDAB457203 /* PocketRisuApp.swift */; };
+		6D739C69656829AACDDAB394 /* Settings.bundle in Resources */ = {isa = PBXBuildFile; fileRef = 8CE1094A0DE32C661706AF03 /* Settings.bundle */; };
+		73BD6A34D6E7B88EB2FF5923 /* KeepAlive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 257E5442409924AA4868DD09 /* KeepAlive.swift */; };
+		7CFB1F222B399F44B24BDC04 /* GenerationAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6540793B2034D6A2E71ADADE /* GenerationAttributes.swift */; };
+		861985703F51C7E0EE047BE6 /* PocketRisuWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 48ECB91C671360E2D5090B37 /* PocketRisuWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		9305187C614418F3A91BF101 /* GenerationTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CB9D842608C92974E86A898 /* GenerationTracker.swift */; };
+		AE58A3B6F3011D2F50D90287 /* GenerationAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6540793B2034D6A2E71ADADE /* GenerationAttributes.swift */; };
+		C6A985DECA3FA4D43B353DE1 /* WebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D7172007C88FADE4D1B6C55 /* WebView.swift */; };
+		CA7ED2661C3772850ED309DA /* BridgeScript.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55ECCF8999DD3D49F765DD9A /* BridgeScript.swift */; };
+		EB30C889358636317AA3F482 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 0C7468E352C04B6CD41E2B90 /* Assets.xcassets */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		3167ACD075DDBD90E24CF62A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 9C990D5B9C66482E25C00F27 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 044E225A4BF3A32FFD4E393A;
+			remoteInfo = PocketRisuWidget;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		B41CFA21F972A22D0D3792F9 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				861985703F51C7E0EE047BE6 /* PocketRisuWidget.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		0C7468E352C04B6CD41E2B90 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		1C627B6E140CEE441CF44F28 /* GenerationLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GenerationLiveActivity.swift; sourceTree = "<group>"; };
+		257E5442409924AA4868DD09 /* KeepAlive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeepAlive.swift; sourceTree = "<group>"; };
+		2D7172007C88FADE4D1B6C55 /* WebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebView.swift; sourceTree = "<group>"; };
+		3D42BCD53E9F941AE66C934C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		48ECB91C671360E2D5090B37 /* PocketRisuWidget.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = PocketRisuWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		55ECCF8999DD3D49F765DD9A /* BridgeScript.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BridgeScript.swift; sourceTree = "<group>"; };
+		6540793B2034D6A2E71ADADE /* GenerationAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GenerationAttributes.swift; sourceTree = "<group>"; };
+		8CB9D842608C92974E86A898 /* GenerationTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GenerationTracker.swift; sourceTree = "<group>"; };
+		8CE1094A0DE32C661706AF03 /* Settings.bundle */ = {isa = PBXFileReference; lastKnownFileType = wrapper.cfbundle; path = Settings.bundle; sourceTree = "<group>"; };
+		D9648FEFA3AC6F35381101C4 /* PocketRisu.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = PocketRisu.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		E0867042218003528AC60F49 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		E3E58EDE03C8BBEDAB457203 /* PocketRisuApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketRisuApp.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		1300E9848B695D69EF396F59 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				0C7468E352C04B6CD41E2B90 /* Assets.xcassets */,
+				55ECCF8999DD3D49F765DD9A /* BridgeScript.swift */,
+				8CB9D842608C92974E86A898 /* GenerationTracker.swift */,
+				E0867042218003528AC60F49 /* Info.plist */,
+				257E5442409924AA4868DD09 /* KeepAlive.swift */,
+				E3E58EDE03C8BBEDAB457203 /* PocketRisuApp.swift */,
+				8CE1094A0DE32C661706AF03 /* Settings.bundle */,
+				2D7172007C88FADE4D1B6C55 /* WebView.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		28ED9E9F7DEAEA959C9E3C7E /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				D9648FEFA3AC6F35381101C4 /* PocketRisu.app */,
+				48ECB91C671360E2D5090B37 /* PocketRisuWidget.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		4DBF944AD6B2A3922F50421C = {
+			isa = PBXGroup;
+			children = (
+				1300E9848B695D69EF396F59 /* App */,
+				7BB672F394DFACA4CFF2F5FE /* Shared */,
+				73E5CDDF524039E4A5FFEDDE /* Widget */,
+				28ED9E9F7DEAEA959C9E3C7E /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		73E5CDDF524039E4A5FFEDDE /* Widget */ = {
+			isa = PBXGroup;
+			children = (
+				1C627B6E140CEE441CF44F28 /* GenerationLiveActivity.swift */,
+				3D42BCD53E9F941AE66C934C /* Info.plist */,
+			);
+			path = Widget;
+			sourceTree = "<group>";
+		};
+		7BB672F394DFACA4CFF2F5FE /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				6540793B2034D6A2E71ADADE /* GenerationAttributes.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		044E225A4BF3A32FFD4E393A /* PocketRisuWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B797B62480E840A93A59FAE5 /* Build configuration list for PBXNativeTarget "PocketRisuWidget" */;
+			buildPhases = (
+				200E9ACADEB4372A73F7FBEB /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = PocketRisuWidget;
+			packageProductDependencies = (
+			);
+			productName = PocketRisuWidget;
+			productReference = 48ECB91C671360E2D5090B37 /* PocketRisuWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		E01ACB1132F71A6222FD30E2 /* PocketRisu */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BB1814CC48AA973D479A0292 /* Build configuration list for PBXNativeTarget "PocketRisu" */;
+			buildPhases = (
+				4FD03F1EF7A8B99D73580937 /* Sources */,
+				63DFDA562F549D35B01735AA /* Resources */,
+				B41CFA21F972A22D0D3792F9 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				B38D84FAE1867DCADAD02DA2 /* PBXTargetDependency */,
+			);
+			name = PocketRisu;
+			packageProductDependencies = (
+			);
+			productName = PocketRisu;
+			productReference = D9648FEFA3AC6F35381101C4 /* PocketRisu.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		9C990D5B9C66482E25C00F27 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					044E225A4BF3A32FFD4E393A = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
+					E01ACB1132F71A6222FD30E2 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 5E74ACD3308065EC039F7761 /* Build configuration list for PBXProject "PocketRisuApp" */;
+			developmentRegion = ko;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				ko,
+			);
+			mainGroup = 4DBF944AD6B2A3922F50421C;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 28ED9E9F7DEAEA959C9E3C7E /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				E01ACB1132F71A6222FD30E2 /* PocketRisu */,
+				044E225A4BF3A32FFD4E393A /* PocketRisuWidget */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		63DFDA562F549D35B01735AA /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EB30C889358636317AA3F482 /* Assets.xcassets in Resources */,
+				6D739C69656829AACDDAB394 /* Settings.bundle in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		200E9ACADEB4372A73F7FBEB /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AE58A3B6F3011D2F50D90287 /* GenerationAttributes.swift in Sources */,
+				093147D2365F4247EE3A4FCE /* GenerationLiveActivity.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4FD03F1EF7A8B99D73580937 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CA7ED2661C3772850ED309DA /* BridgeScript.swift in Sources */,
+				7CFB1F222B399F44B24BDC04 /* GenerationAttributes.swift in Sources */,
+				9305187C614418F3A91BF101 /* GenerationTracker.swift in Sources */,
+				73BD6A34D6E7B88EB2FF5923 /* KeepAlive.swift in Sources */,
+				0A132558CFC760660F639123 /* PocketRisuApp.swift in Sources */,
+				C6A985DECA3FA4D43B353DE1 /* WebView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		B38D84FAE1867DCADAD02DA2 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 044E225A4BF3A32FFD4E393A /* PocketRisuWidget */;
+			targetProxy = 3167ACD075DDBD90E24CF62A /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		0A77CCFC783DCAAAF4F4C9C8 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		12DE4EAB4E5695C93AB53EFF /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.pocketrisu.app;
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		47BFC4C518879B90AF1B9D19 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		7E6433BDDD6E8B0E5FD43160 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				INFOPLIST_FILE = Widget/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.pocketrisu.app.widget;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		8879582B15FE8E8E60E36920 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.pocketrisu.app;
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		D6094CE7F4EDCEF23942B2DC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				INFOPLIST_FILE = Widget/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.pocketrisu.app.widget;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		5E74ACD3308065EC039F7761 /* Build configuration list for PBXProject "PocketRisuApp" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0A77CCFC783DCAAAF4F4C9C8 /* Debug */,
+				47BFC4C518879B90AF1B9D19 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		B797B62480E840A93A59FAE5 /* Build configuration list for PBXNativeTarget "PocketRisuWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D6094CE7F4EDCEF23942B2DC /* Debug */,
+				7E6433BDDD6E8B0E5FD43160 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		BB1814CC48AA973D479A0292 /* Build configuration list for PBXNativeTarget "PocketRisu" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				12DE4EAB4E5695C93AB53EFF /* Debug */,
+				8879582B15FE8E8E60E36920 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 9C990D5B9C66482E25C00F27 /* Project object */;
+}

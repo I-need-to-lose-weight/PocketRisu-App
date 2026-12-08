@@ -1,0 +1,525 @@
+diff --git a/src/App.svelte b/src/App.svelte
+index 6361b206..7525ef98 100644
+--- a/src/App.svelte
++++ b/src/App.svelte
+@@ -116,6 +116,9 @@
+             break
+         }
+         case 'sound':{
++            if((globalThis as { __pocketRisuNative?: boolean }).__pocketRisuNative === true){
++                break
++            }
+             console.log("Starting inaudible audio to keep session alive")
+             if(!keepAliveAudio){
+                 keepAliveAudio = createKeepAliveAudio()
+diff --git a/src/main.ts b/src/main.ts
+index 8918028f..38d4f87f 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -8,6 +8,7 @@ import { initHotkey } from "./ts/hotkey";
+ import { initScrollbarAutoHide } from "./ts/gui/scrollbarAutoHide";
+ import { preLoadCheck } from "./preload";
+ import { mount } from "svelte";
++import { initGenerationEvents } from "./ts/generationEvents";
+ 
+ window.addEventListener('vite:preloadError', (event) => {
+     console.error("Chunk load error detected:", event);
+@@ -21,6 +22,7 @@ let app = mount(App, {
+ loadData()
+ initHotkey()
+ initScrollbarAutoHide()
++initGenerationEvents()
+ document.getElementById('preloading').remove()
+ 
+ export default app;
+\ No newline at end of file
+diff --git a/src/ts/generationEvents.test.ts b/src/ts/generationEvents.test.ts
+new file mode 100644
+index 00000000..43f72363
+--- /dev/null
++++ b/src/ts/generationEvents.test.ts
+@@ -0,0 +1,184 @@
++import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
++
++const db = vi.hoisted(() => ({
++    characters: [] as { name: string, chats: { id: string, message: { role: string, data: string }[] }[] }[],
++    aiModel: 'gpt-x',
++}))
++
++vi.mock('./storage/database.svelte', () => ({ getDatabase: () => db }))
++vi.mock('./model/modellist', () => ({ getModelInfo: (id: string) => ({ name: `Model ${id}` }) }))
++vi.mock('./process/request/modelPresetBinding', () => ({
++    resolveChatModelBinding: (chat: { preset?: string } | undefined) =>
++        chat?.preset ? { kind: 'modelPreset', preset: { name: chat.preset } } : { kind: 'classic' },
++    classicModelIdFor: () => db.aiModel,
++}))
++
++import { endAllGenerations, endGeneration, generationStates, registerAbort, setGenerationStage, startGeneration } from './process/generationState'
++import { answerText, initGenerationEvents } from './generationEvents'
++
++const events: Record<string, unknown>[] = []
++const onEvent = (e: Event) => events.push((e as CustomEvent).detail)
++
++beforeAll(() => {
++    initGenerationEvents()
++})
++
++beforeEach(() => {
++    vi.useFakeTimers()
++    events.length = 0
++    generationStates.set(new Map())
++    endAllGenerations()
++    vi.runAllTimers()
++    events.length = 0
++    db.characters = [{
++        name: 'Aria',
++        chats: [{ id: 'c1', message: [{ role: 'user', data: 'hi' }] }],
++    }]
++    ;(globalThis as { __pocketRisuNative?: boolean }).__pocketRisuNative = true
++    window.addEventListener('pocketrisu:generation', onEvent)
++})
++
++afterEach(() => {
++    window.removeEventListener('pocketrisu:generation', onEvent)
++    vi.useRealTimers()
++})
++
++const messages = () => db.characters[0].chats[0].message
++
++describe('generation events', () => {
++    it('reports start with the character and model, progress from the new message, then done', () => {
++        startGeneration('c1', 'g1')
++        expect(events).toEqual([{ type: 'start', id: 'c1', title: 'Aria', model: 'Model gpt-x', kind: 'live', stage: 0 }])
++
++        vi.advanceTimersByTime(1000)
++        expect(events).toHaveLength(1) // the user's message is not the answer
++
++        messages().push({ role: 'char', data: 'Hello there' })
++        vi.advanceTimersByTime(1000)
++        expect(events[1]).toEqual({ type: 'progress', id: 'c1', chars: 11, preview: 'Hello there', thinking: false, extras: false, stage: 0 })
++
++        vi.advanceTimersByTime(1000)
++        expect(events).toHaveLength(2) // unchanged text is not sent again
++
++        endGeneration('c1', { generationId: 'g1' })
++        expect(events).toHaveLength(2) // waits out the restart grace
++        vi.advanceTimersByTime(1500)
++        expect(events[2]).toEqual({ type: 'end', id: 'c1', status: 'done', chars: 11, preview: 'Hello there' })
++    })
++
++    it('treats an end followed by a restart under the same chat as one generation', () => {
++        startGeneration('c1', 'g1')
++        endGeneration('c1', { keepPendingAbort: true, generationId: 'g1' })
++        startGeneration('c1', 'g2')
++        vi.advanceTimersByTime(5000)
++        expect(events.filter((e) => e.type === 'start')).toHaveLength(1)
++        expect(events.filter((e) => e.type === 'end')).toHaveLength(0)
++        endGeneration('c1', { generationId: 'g2' })
++        vi.advanceTimersByTime(1500)
++        expect(events.filter((e) => e.type === 'end')).toHaveLength(1)
++    })
++
++    it('reports a stop when the generation was aborted', () => {
++        const controller = new AbortController()
++        registerAbort('c1', controller)
++        startGeneration('c1', 'g1')
++        controller.abort()
++        endGeneration('c1', { generationId: 'g1' })
++        vi.advanceTimersByTime(1500)
++        expect(events.at(-1)).toMatchObject({ type: 'end', status: 'stopped' })
++    })
++
++    it('reports a failure when the answer ends in an error block, without the error in the preview', () => {
++        startGeneration('c1', 'g1')
++        messages().push({ role: 'char', data: 'partial\n```risuerror\n429 Too Many Requests\n```' })
++        endGeneration('c1', { generationId: 'g1' })
++        vi.advanceTimersByTime(1500)
++        expect(events.at(-1)).toMatchObject({ type: 'end', status: 'failed', preview: 'partial' })
++    })
++
++    it('labels a chat bound to a model preset with the preset name', () => {
++        ;(db.characters[0].chats[0] as { preset?: string }).preset = '[PM] Gemini'
++        startGeneration('c1', 'g1')
++        expect(events[0]).toMatchObject({ type: 'start', model: '[PM] Gemini' })
++    })
++
++    it('sends no progress unless a wrapper asked for it', () => {
++        ;(globalThis as { __pocketRisuNative?: boolean }).__pocketRisuNative = false
++        startGeneration('c1', 'g1')
++        messages().push({ role: 'char', data: 'Hello' })
++        vi.advanceTimersByTime(3000)
++        expect(events.map((e) => e.type)).toEqual(['start'])
++    })
++
++    it('reports Lightboard at work, and keeps its data block out of the preview', () => {
++        startGeneration('c1', 'g1')
++        messages().push({ role: 'char', data: 'The rain falls.' })
++        vi.advanceTimersByTime(1000)
++        messages()[1].data = 'The rain falls.\n---\n[LBDATA START]\n<lb-xnai>scene</lb-xnai>\n[LBDATA END]\n---'
++        vi.advanceTimersByTime(1000)
++        expect(events.at(-1)).toEqual({ type: 'progress', id: 'c1', chars: 15, preview: 'The rain falls.', thinking: false, extras: true, stage: 4 })
++        endGeneration('c1', { generationId: 'g1' })
++        vi.advanceTimersByTime(1500)
++        expect(events.at(-1)).toMatchObject({ type: 'end', status: 'done', chars: 15, preview: 'The rain falls.' })
++    })
++
++    it('passes over a message that is only a Lightboard data block', () => {
++        startGeneration('c1', 'g1')
++        messages().push({ role: 'char', data: 'Answer text' })
++        messages().push({ role: 'char', data: '---\n[LBDATA START]\n[LBDATA END]\n---' })
++        vi.advanceTimersByTime(1000)
++        expect(events.at(-1)).toEqual({ type: 'progress', id: 'c1', chars: 11, preview: 'Answer text', thinking: false, extras: true, stage: 4 })
++    })
++
++    it('reports thinking while only <Thoughts> has arrived and hides thoughts from preview', () => {
++        startGeneration('c1', 'g1')
++        messages().push({ role: 'char', data: '<Thoughts>\nLet me consider...' })
++        vi.advanceTimersByTime(1000)
++        expect(events.at(-1)).toEqual({ type: 'progress', id: 'c1', chars: 0, preview: '', thinking: true, extras: false, stage: 0 })
++
++        messages()[1].data = '<Thoughts>\nLet me consider...\n</Thoughts>\n\nHello!'
++        vi.advanceTimersByTime(1000)
++        expect(events.at(-1)).toEqual({ type: 'progress', id: 'c1', chars: 6, preview: 'Hello!', thinking: false, extras: false, stage: 0 })
++    })
++
++    it('emits progress immediately when PocketRisu chatProcessStage changes (1 -> 2 -> 3 -> 4)', () => {
++        startGeneration('c1', 'g1')
++        setGenerationStage('c1', 1)
++        expect(events.at(-1)).toMatchObject({ type: 'progress', id: 'c1', stage: 1 })
++        setGenerationStage('c1', 2)
++        expect(events.at(-1)).toMatchObject({ type: 'progress', id: 'c1', stage: 2 })
++        setGenerationStage('c1', 3)
++        expect(events.at(-1)).toMatchObject({ type: 'progress', id: 'c1', stage: 3 })
++        setGenerationStage('c1', 4)
++        expect(events.at(-1)).toMatchObject({ type: 'progress', id: 'c1', stage: 4 })
++    })
++
++    it('clears an old aborted controller when a new generation starts in the grace window', () => {
++        const controller = new AbortController()
++        registerAbort('c1', controller)
++        startGeneration('c1', 'g1')
++        controller.abort()
++        endGeneration('c1', { generationId: 'g1' })
++
++        startGeneration('c1', 'g2')
++        messages().push({ role: 'char', data: 'Fresh answer' })
++        endGeneration('c1', { generationId: 'g2' })
++        vi.advanceTimersByTime(1500)
++        expect(events.at(-1)).toMatchObject({ type: 'end', status: 'done', preview: 'Fresh answer' })
++    })
++
++    it('aborts a running generation on pocketrisu:stop', () => {
++        const controller = new AbortController()
++        registerAbort('c1', controller)
++        startGeneration('c1', 'g1')
++        window.dispatchEvent(new CustomEvent('pocketrisu:stop', { detail: { id: 'c1' } }))
++        expect(controller.signal.aborted).toBe(true)
++    })
++})
++
++describe('answerText', () => {
++    it('drops an unfinished data block, thoughts, inlays and markup', () => {
++        expect(answerText('<Thoughts>secret</Thoughts>Hi {{inlay::abc}} <b>there</b>\n---\n[LBDATA START]\npending')).toBe('Hi  there')
++        expect(answerText('<Thoughts>still thinking...')).toBe('')
++    })
++})
+diff --git a/src/ts/generationEvents.ts b/src/ts/generationEvents.ts
+new file mode 100644
+index 00000000..b8a97e72
+--- /dev/null
++++ b/src/ts/generationEvents.ts
+@@ -0,0 +1,261 @@
++import { generationStates, stopGeneration, type GenState } from "./process/generationState"
++import { getDatabase } from "./storage/database.svelte"
++import { getModelInfo } from "./model/modellist"
++import { classicModelIdFor, resolveChatModelBinding } from "./process/request/modelPresetBinding"
++import type { Chat } from "./storage/database.svelte"
++
++// Page-level generation events for wrappers (the iOS app shell): one
++// `pocketrisu:generation` CustomEvent on window per change, whatever carries
++// the request (model preset, server job, plugin provider). The detail is
++//   { type: 'start', id, title, model, stage }
++//   { type: 'progress', id, chars, preview, thinking, extras, stage }
++//                                              (only when a wrapper asks;
++//                                               stage: 1=prepare, 2=memory, 3=generate, 4=post;
++//                                               thinking: reasoning only so far;
++//                                               extras: Lightboard is at work)
++//   { type: 'end', id, status: 'done'|'failed'|'stopped', chars, preview }
++// where id is the generation's chat key. Nothing listens in a plain browser.
++//
++// Progress is read from the chat's last message, so a wrapper only gets it
++// when it sets `window.__pocketRisuNative = true` before the app loads;
++// otherwise no timer runs.
++
++const EVENT = 'pocketrisu:generation'
++const STOP_EVENT = 'pocketrisu:stop'
++const OPEN_CHAT_EVENT = 'pocketrisu:open-chat'
++// auto-continue / resend end the generation and start it again under the same
++// key right away: report that as one generation, not an end and a start.
++const END_GRACE_MS = 1500
++const PROGRESS_MS = 1000
++const PREVIEW_CHARS = 280
++
++interface Tracked {
++    generationId: string
++    abortController?: AbortController
++    charIndex: number
++    chatIndex: number
++    baseLength: number
++    baseLast: string
++    endTimer?: ReturnType<typeof setTimeout>
++    lastChars: number
++    lastThinking: boolean
++    lastExtras: boolean
++    lastStage: number
++}
++
++const tracked = new Map<string, Tracked>()
++let progressTimer: ReturnType<typeof setInterval> | null = null
++
++function emit(detail: Record<string, unknown>) {
++    try {
++        window.dispatchEvent(new CustomEvent(EVENT, { detail }))
++    } catch {
++        // a listener's failure is not the generation's
++    }
++}
++
++function wantsProgress(): boolean {
++    return (globalThis as { __pocketRisuNative?: boolean }).__pocketRisuNative === true
++}
++
++function locateChat(chatKey: string, hint?: { charIndex: number, chatIndex: number }) {
++    const characters = getDatabase().characters ?? []
++    if (hint) {
++        const chat = characters[hint.charIndex]?.chats?.[hint.chatIndex]
++        if (chat && chat.id === chatKey) return { ...hint, char: characters[hint.charIndex], chat }
++    }
++    for (let charIndex = 0; charIndex < characters.length; charIndex++) {
++        const chats = characters[charIndex]?.chats ?? []
++        for (let chatIndex = 0; chatIndex < chats.length; chatIndex++) {
++            if (chats[chatIndex]?.id === chatKey) {
++                return { charIndex, chatIndex, char: characters[charIndex], chat: chats[chatIndex] }
++            }
++        }
++    }
++    return null
++}
++
++const LBDATA_START = '[LBDATA START]'
++const LBDATA_BLOCK = /(?:-{3}[ \t]*\r?\n)?\[LBDATA START\][\s\S]*?(?:\[LBDATA END\](?:[ \t]*\r?\n-{3})?|$)/g
++const THOUGHTS_START = /<Thoughts>/i
++const THOUGHTS_BLOCK = /<Thoughts>[\s\S]*?(?:<\/Thoughts>|$)/gi
++
++/** The answer's own text: without reasoning (<Thoughts>), Lightboard's data block, inlay images and markup. */
++export function answerText(raw: string): string {
++    return raw
++        .replace(THOUGHTS_BLOCK, '')
++        .replace(LBDATA_BLOCK, '')
++        .replace(/\{\{(?:inlay|inlayed|inlayeddata)::[^}]*\}\}/g, '')
++        .replace(/<\/?[a-zA-Z][^>]*>/g, '')
++        .trim()
++}
++
++interface Answer {
++    text: string
++    /** Reasoning (<Thoughts>) is arriving, with no visible answer text yet. */
++    thinking: boolean
++    /** Lightboard is working on the answer (its data block is in the chat). */
++    extras: boolean
++}
++
++/** The answer being written: the newest character message added or changed
++ *  since the send started. Lightboard may put its data block in a message of
++ *  its own after the answer, so a message that is only that block is passed
++ *  over. */
++function currentAnswer(chatKey: string, t: Tracked): Answer {
++    const found = locateChat(chatKey, t)
++    if (!found) return { text: '', thinking: false, extras: false }
++    t.charIndex = found.charIndex
++    t.chatIndex = found.chatIndex
++    const messages = found.chat.message ?? []
++    let text = ''
++    let sawThoughts = false
++    let extras = false
++    for (let i = messages.length - 1; i >= Math.max(0, t.baseLength - 1); i--) {
++        const message = messages[i]
++        if (i === t.baseLength - 1 && message?.data === t.baseLast) break
++        if (message?.role !== 'char') break
++        const raw = message.data ?? ''
++        if (raw.includes(LBDATA_START)) extras = true
++        if (THOUGHTS_START.test(raw)) sawThoughts = true
++        const own = answerText(raw)
++        if (own) { text = own; break }
++    }
++    return { text, thinking: sawThoughts && text.length === 0, extras }
++}
++
++/** What the chat's main request goes to: its model preset, or the classic model. */
++function modelLabel(chat: Chat | undefined): string {
++    try {
++        const binding = resolveChatModelBinding(chat, 'model')
++        if (binding.kind === 'modelPreset') return binding.preset.name ?? ''
++        if (binding.kind === 'block') return ''
++        const id = classicModelIdFor(binding, 'model')
++        const name = getModelInfo(id)?.name
++        if (name && name !== 'Unknown') return name
++        return (id ?? '').replace(/^[a-z]+:::/, '')
++    } catch {
++        return ''
++    }
++}
++
++function start(chatKey: string, entry: GenState) {
++    const found = locateChat(chatKey)
++    const messages = found?.chat.message ?? []
++    const stage = entry.stage ?? 0
++    tracked.set(chatKey, {
++        generationId: entry.generationId,
++        abortController: entry.abortController,
++        charIndex: found?.charIndex ?? -1,
++        chatIndex: found?.chatIndex ?? -1,
++        baseLength: messages.length,
++        baseLast: messages[messages.length - 1]?.data ?? '',
++        lastChars: 0,
++        lastThinking: false,
++        lastExtras: false,
++        lastStage: stage,
++    })
++    emit({ type: 'start', id: chatKey, title: found?.char?.name ?? '', model: modelLabel(found?.chat), kind: entry.kind, stage })
++    if (wantsProgress() && !progressTimer) {
++        progressTimer = setInterval(pushProgress, PROGRESS_MS)
++    }
++}
++
++function pushProgressFor(chatKey: string, t: Tracked, forceStage = false) {
++    if (t.endTimer) return
++    const { text, thinking, extras } = currentAnswer(chatKey, t)
++    const effectiveStage = extras ? 4 : t.lastStage
++    if (!forceStage && text.length === t.lastChars && thinking === t.lastThinking && extras === t.lastExtras) return
++    t.lastChars = text.length
++    t.lastThinking = thinking
++    t.lastExtras = extras
++    emit({
++        type: 'progress',
++        id: chatKey,
++        chars: text.length,
++        preview: text.slice(-PREVIEW_CHARS),
++        thinking,
++        extras,
++        stage: effectiveStage,
++    })
++}
++
++function pushProgress() {
++    for (const [chatKey, t] of tracked) {
++        pushProgressFor(chatKey, t)
++    }
++}
++
++function finish(chatKey: string) {
++    const t = tracked.get(chatKey)
++    if (!t) return
++    tracked.delete(chatKey)
++    const found = locateChat(chatKey, t)
++    const last = found?.chat.message?.at(-1)
++    const { text } = currentAnswer(chatKey, t)
++    let status: 'done' | 'failed' | 'stopped' = 'done'
++    if (t.abortController?.signal.aborted) status = 'stopped'
++    else if (last?.role === 'char' && last.data !== t.baseLast && last.data?.includes('```risuerror')) status = 'failed'
++    const own = text.replace(/```risuerror[\s\S]*$/, '').trimEnd()
++    emit({ type: 'end', id: chatKey, status, chars: own.length, preview: own.slice(-PREVIEW_CHARS) })
++    if (tracked.size === 0 && progressTimer) {
++        clearInterval(progressTimer)
++        progressTimer = null
++    }
++}
++
++let initialized = false
++
++export function initGenerationEvents(): void {
++    if (initialized) return
++    initialized = true
++    // Tells a wrapper that generations are announced here, so it need not
++    // guess them from network traffic.
++    ;(globalThis as { __pocketRisuGenerationEvents?: boolean }).__pocketRisuGenerationEvents = true
++    window.addEventListener(STOP_EVENT, (event) => {
++        const id = (event as CustomEvent<{ id?: unknown }>).detail?.id
++        if (typeof id === 'string' && id.length > 0) {
++            stopGeneration(id)
++            return
++        }
++        for (const chatKey of tracked.keys()) {
++            stopGeneration(chatKey)
++        }
++    })
++    window.addEventListener(OPEN_CHAT_EVENT, (event) => {
++        const id = (event as CustomEvent<{ id?: unknown }>).detail?.id
++        if (typeof id !== 'string' || id.length === 0) return
++        const found = locateChat(id)
++        if (!found) return
++        void import('./stores.svelte').then(({ chatDeselected, selectedCharID, settingsOpen }) => {
++            settingsOpen.set(false)
++            chatDeselected.set(false)
++            found.char.chatPage = found.chatIndex
++            selectedCharID.set(found.charIndex)
++        }).catch(() => {})
++    })
++    generationStates.subscribe((states) => {
++        for (const [chatKey, entry] of states) {
++            const t = tracked.get(chatKey)
++            if (!t) {
++                start(chatKey, entry)
++            } else {
++                if (t.endTimer) {
++                    clearTimeout(t.endTimer)
++                    t.endTimer = undefined
++                }
++                t.generationId = entry.generationId
++                t.abortController = entry.abortController
++                const nextStage = entry.stage ?? 0
++                if (nextStage !== t.lastStage) {
++                    t.lastStage = nextStage
++                    if (wantsProgress()) pushProgressFor(chatKey, t, true)
++                }
++            }
++        }
++        for (const [chatKey, t] of tracked) {
++            if (states.has(chatKey) || t.endTimer) continue
++            t.endTimer = setTimeout(() => finish(chatKey), END_GRACE_MS)
++        }
++    })
++}
+diff --git a/src/ts/process/generationState.ts b/src/ts/process/generationState.ts
+index fd6ecc34..2e47c413 100644
+--- a/src/ts/process/generationState.ts
++++ b/src/ts/process/generationState.ts
+@@ -22,6 +22,7 @@ export interface GenState {
+     // for up to the job-poll deadline).
+     kind: 'live' | 'background'
+     abortController?: AbortController
++    stage?: number
+     startedAt: number
+ }
+ 
+@@ -80,10 +81,17 @@ export function startGeneration(chatKey: string, generationId: string, kind: 'li
+     syncDoingChat()
+ }
+ 
+-// Thin wrapper over the global compat store (the per-key stage field had no
+-// consumers; last writer wins, same as the previous global-only behavior).
+-export function setGenerationStage(_chatKey: string, stage: number): void {
++// Updates both the per-chat stage (for native wrapper progress events) and the
++// global compat store (last writer wins, same as the previous global-only behavior).
++export function setGenerationStage(chatKey: string, stage: number): void {
+     chatProcessStage.set(stage)
++    generationStates.update((m) => {
++        const cur = m.get(chatKey)
++        if (!cur || cur.stage === stage) return m
++        const next = new Map(m)
++        next.set(chatKey, { ...cur, stage })
++        return next
++    })
+ }
+ 
+ // keepPendingAbort: the auto-continue/resend restart paths end and immediately

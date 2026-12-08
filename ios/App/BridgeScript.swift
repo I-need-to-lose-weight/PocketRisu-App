@@ -1,0 +1,512 @@
+import Foundation
+
+/// Injected into the PocketRisu page at document start (main frame only).
+///
+/// The page announces every chat generation itself with `pocketrisu:generation`
+/// events (src/ts/generationEvents.ts), whatever carries the request — model
+/// preset, server job or plugin provider. This script forwards them to the app.
+///
+/// A page built before those events existed is watched through its calls to
+/// the server's model-job API (`/api/model-jobs…`) instead:
+///   start    — POST /api/model-jobs (kind main) answered with a job id,
+///              or a running main job found in GET /api/model-jobs?active=1
+///              (a generation picked up again after the page reloaded)
+///   progress — text parsed out of a copy of the job's journal stream
+///   end      — claim (done / failed), DELETE (stopped), or a terminal status
+///
+/// Nothing the page does is changed: responses are cloned, never consumed.
+enum BridgeScript {
+    static func source(strongKeepAlive: Bool, allowedOrigin: String) -> String {
+        let escapedOrigin = allowedOrigin
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        return """
+        window.__pocketRisuStrongKeepAlive = \(strongKeepAlive ? "true" : "false");
+        window.__pocketRisuAllowedOrigin = "\(escapedOrigin)";
+        """ + "\n" + body
+    }
+
+    private static let body = #"""
+(() => {
+  if (window.__pocketRisuAllowedOrigin && location.origin !== window.__pocketRisuAllowedOrigin) return;
+  if (window.__pocketRisuBridge) return;
+  window.__pocketRisuBridge = true;
+  // Ask the page for progress (it reads the answer from the chat).
+  window.__pocketRisuNative = true;
+
+  const post = (msg) => {
+    try { window.webkit.messageHandlers.pocketrisu.postMessage(msg); } catch (e) {}
+  };
+
+  /** jobId -> { chars, tail, thought, lastStatus, upstreamFailed, ended, sentAt, timer } */
+  const jobs = new Map();
+  const TAIL = 280;
+
+  // The page announces generations itself: the job watch below stays out.
+  const pageAnnounces = () => window.__pocketRisuGenerationEvents === true;
+
+  const hasActiveModelJob = () => {
+    for (const j of jobs.values()) if (!j.ended) return true;
+    return false;
+  };
+
+  const track = (jobId, model) => {
+    if (!jobId || jobs.has(jobId) || pageAnnounces()) return;
+    if (domWatch.isActive()) domWatch.yieldToModelJob();
+    jobs.set(jobId, { chars: 0, tail: '', thought: false, lastStatus: 'running',
+                      upstreamFailed: false, ended: false, sentAt: 0, timer: null });
+    post({ type: 'start', jobId, model: model || '', stage: domWatch.currentStage() });
+    keepAlive.update();
+  };
+
+  const sendProgress = (jobId, force) => {
+    const job = jobs.get(jobId);
+    if (!job || job.ended) return;
+    const now = Date.now();
+    if (!force && now - job.sentAt < 800) {
+      if (!job.timer) job.timer = setTimeout(() => { job.timer = null; sendProgress(jobId, true); }, 800);
+      return;
+    }
+    job.sentAt = now;
+    const stage = domWatch.currentStage();
+    post({
+      type: 'progress',
+      jobId,
+      chars: job.chars,
+      preview: job.tail,
+      thinking: job.thought && job.chars === 0,
+      extras: stage === 4,
+      stage,
+    });
+  };
+
+  const end = (jobId, status) => {
+    const job = jobs.get(jobId);
+    if (!job || job.ended) return;
+    job.ended = true;
+    if (job.timer) { clearTimeout(job.timer); job.timer = null; }
+    post({ type: 'end', jobId, status, chars: job.chars, preview: job.tail });
+    keepAlive.update();
+    setTimeout(() => jobs.delete(jobId), 60000);
+  };
+
+  // ---- answer text out of provider payloads (OpenAI, Anthropic, Gemini, Responses API) ----
+  const extract = (obj, out) => {
+    if (!obj || typeof obj !== 'object') return;
+    if (Array.isArray(obj)) { for (const o of obj) extract(o, out); return; }
+
+    if (Array.isArray(obj.choices)) {
+      for (const c of obj.choices) {
+        const d = c && (c.delta || c.message);
+        if (!d) continue;
+        if (typeof d.content === 'string') out.text += d.content;
+        else if (Array.isArray(d.content)) for (const p of d.content) if (p && typeof p.text === 'string') out.text += p.text;
+        if (d.reasoning_content || d.reasoning) out.thought = true;
+      }
+    }
+    if (obj.type === 'content_block_delta' && obj.delta) {
+      if (typeof obj.delta.text === 'string') out.text += obj.delta.text;
+      if (typeof obj.delta.thinking === 'string') out.thought = true;
+    }
+    if (obj.type === 'message' && Array.isArray(obj.content)) {
+      for (const b of obj.content) {
+        if (b && b.type === 'text' && typeof b.text === 'string') out.text += b.text;
+        else if (b && (b.type === 'thinking' || b.type === 'output_text') && typeof b.text === 'string') {
+          if (b.type === 'output_text') out.text += b.text; else out.thought = true;
+        }
+      }
+    }
+    if (typeof obj.type === 'string') {
+      if (obj.type === 'response.output_text.delta' && typeof obj.delta === 'string') out.text += obj.delta;
+      if (obj.type.startsWith('response.reasoning')) out.thought = true;
+    }
+    if (Array.isArray(obj.output)) {
+      for (const item of obj.output) {
+        if (item && item.type === 'message' && Array.isArray(item.content)) {
+          for (const p of item.content) if (p && typeof p.text === 'string') out.text += p.text;
+        }
+      }
+    }
+    const cands = obj.candidates || (obj.response && obj.response.candidates);
+    if (Array.isArray(cands)) {
+      for (const c of cands) {
+        const parts = c && c.content && c.content.parts;
+        if (!Array.isArray(parts)) continue;
+        for (const p of parts) {
+          if (!p) continue;
+          if (p.thought) { out.thought = true; continue; }
+          if (typeof p.text === 'string') out.text += p.text;
+        }
+      }
+    }
+  };
+
+  const addText = (job, text) => {
+    if (!text) return;
+    job.chars += text.length;
+    job.tail = (job.tail + text).slice(-TAIL);
+  };
+
+  /** Reads a clone of one journal connection. The journal replays from byte 0
+   *  on every attach, so each connection starts the count over. */
+  const readStream = async (jobId, res) => {
+    const job = jobs.get(jobId);
+    if (!job || !res.body) return;
+    job.chars = 0; job.tail = ''; job.thought = false;
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let pending = '';
+    let sawSse = false;
+    let whole = '';
+    const handleLine = (line) => {
+      const m = /^data:\s?(.*)$/.exec(line);
+      if (!m) return;
+      sawSse = true;
+      const data = m[1].trim();
+      if (!data || data === '[DONE]') return;
+      try {
+        const out = { text: '', thought: false };
+        extract(JSON.parse(data), out);
+        if (out.thought) job.thought = true;
+        addText(job, out.text);
+      } catch (e) {}
+    };
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunk = decoder.decode(value, { stream: true });
+        if (!sawSse && whole.length < 8000000) whole += chunk;
+        pending += chunk;
+        const lines = pending.split(/\r?\n/);
+        pending = lines.pop();
+        for (const line of lines) handleLine(line);
+        sendProgress(jobId, false);
+      }
+      const flush = decoder.decode();
+      if (flush) {
+        if (!sawSse && whole.length < 8000000) whole += flush;
+        pending += flush;
+      }
+      if (pending) handleLine(pending);
+      if (!sawSse && whole) {
+        try {
+          const out = { text: '', thought: false };
+          extract(JSON.parse(whole), out);
+          job.chars = 0; job.tail = '';
+          if (out.thought) job.thought = true;
+          addText(job, out.text);
+        } catch (e) {}
+      }
+      sendProgress(jobId, true);
+    } catch (e) {
+      // the page's own copy decides what a broken connection means
+    }
+  };
+
+  // ---- keep the page itself awake while a generation runs (optional) ----
+  // Web Audio, not an <audio> element: a media element registers as
+  // "Now Playing" and takes a second bubble in the Dynamic Island.
+  const keepAlive = (() => {
+    let ctx = null, source = null;
+    const running = () => {
+      if (announced.size > 0) return true;
+      if (domWatch.isActive()) return true;
+      for (const j of jobs.values()) if (!j.ended) return true;
+      return false;
+    };
+    const start = () => {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!ctx) {
+        ctx = new AC();
+        ctx.addEventListener('statechange', () => {
+          if (ctx && ctx.state !== 'running' && running() && window.__pocketRisuStrongKeepAlive) {
+            ctx.resume().catch(() => {});
+          }
+        });
+      }
+      if (!source) {
+        // 20 Hz sine at 0.002 (~ -57 dBFS): below human hearing, safely above
+        // silence detection thresholds so background timers stay unthrottled.
+        const sr = ctx.sampleRate;
+        const buffer = ctx.createBuffer(1, sr, sr);
+        const data = buffer.getChannelData(0);
+        const omega = 2 * Math.PI * 20 / sr;
+        for (let i = 0; i < data.length; i++) data[i] = Math.sin(omega * i) * 0.002;
+        source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.loop = true;
+        source.connect(ctx.destination);
+        source.start();
+      }
+      ctx.resume().catch(() => {});
+    };
+    const stop = () => {
+      if (source) { try { source.stop(); } catch (e) {} source.disconnect(); source = null; }
+      if (ctx) ctx.suspend().catch(() => {});
+    };
+    return {
+      update() {
+        if (!window.__pocketRisuStrongKeepAlive) return;
+        try { running() ? start() : stop(); } catch (e) {}
+      }
+    };
+  })();
+
+  // ---- generations the page announces ----
+  const announced = new Set();
+  window.addEventListener('pocketrisu:generation', (event) => {
+    const d = event.detail;
+    if (!d || typeof d.id !== 'string') return;
+    const jobId = 'chat:' + d.id;
+    if (d.type === 'start') {
+      announced.add(d.id);
+      post({ type: 'start', jobId, model: d.model || '', title: d.title || '', stage: d.stage || 0 });
+    } else if (d.type === 'progress') {
+      post({ type: 'progress', jobId, chars: d.chars || 0, preview: d.preview || '', thinking: !!d.thinking, extras: !!d.extras, stage: d.stage || 0 });
+    } else if (d.type === 'end') {
+      announced.delete(d.id);
+      post({ type: 'end', jobId, status: d.status, chars: d.chars || 0, preview: d.preview || '' });
+    }
+    keepAlive.update();
+  });
+
+  // ---- fetch hook ----
+  const origFetch = window.fetch.bind(window);
+
+  const pathOf = (input) => {
+    try {
+      const raw = typeof input === 'string' ? input : (input instanceof URL ? input.href : input.url);
+      const u = new URL(raw, location.href);
+      return u.origin === location.origin ? u.pathname : null;
+    } catch (e) { return null; }
+  };
+  const methodOf = (input, init) =>
+    String((init && init.method) || (input && typeof input === 'object' && input.method) || 'GET').toUpperCase();
+
+  window.fetch = function (input, init) {
+    const path = pathOf(input);
+    const promise = origFetch(input, init);
+    if (!path || !path.startsWith('/api/model-jobs')) return promise;
+    const method = methodOf(input, init);
+    const rest = path.slice('/api/model-jobs'.length).split('/').filter(Boolean);
+
+    try {
+      if (rest.length === 0 && method === 'POST') {
+        let req = null;
+        try { req = JSON.parse(init && typeof init.body === 'string' ? init.body : 'null'); } catch (e) {}
+        if (req && (req.kind || 'main') === 'main') {
+          promise.then((res) => {
+            if (res.ok || res.status === 409) {
+              res.clone().json().then((j) => track(j && j.jobId, req.modelLabel || req.model)).catch(() => {});
+            }
+          }).catch(() => {});
+        }
+      } else if (rest.length === 0 && method === 'GET') {
+        promise.then((res) => {
+          if (!res.ok) return;
+          res.clone().json().then((j) => {
+            for (const job of (j && j.jobs) || []) {
+              if (job.kind === 'main' && job.status === 'running') track(job.id, job.modelLabel || job.model);
+            }
+          }).catch(() => {});
+        }).catch(() => {});
+      } else if (rest.length === 2 && rest[1] === 'stream' && method === 'GET' && jobs.has(rest[0])) {
+        const id = rest[0];
+        promise.then((res) => {
+          const job = jobs.get(id);
+          if (!job) return;
+          const up = Number(res.headers.get('x-model-job-upstream-status'));
+          if (up >= 400) job.upstreamFailed = true;
+          if (res.ok) readStream(id, res.clone());
+        }).catch(() => {});
+      } else if (rest.length === 2 && rest[1] === 'claim' && method === 'POST' && jobs.has(rest[0])) {
+        const job = jobs.get(rest[0]);
+        end(rest[0], job.lastStatus === 'failed' || job.upstreamFailed ? 'failed' : 'done');
+      } else if (rest.length === 1 && method === 'DELETE' && jobs.has(rest[0])) {
+        end(rest[0], 'stopped');
+      } else if (rest.length === 1 && method === 'GET' && jobs.has(rest[0])) {
+        const id = rest[0];
+        promise.then((res) => {
+          if (!res.ok) return;
+          res.clone().json().then((j) => {
+            const status = j && (j.status || (j.job && j.job.status));
+            if (!status) return;
+            const job = jobs.get(id);
+            if (!job) return;
+            job.lastStatus = status;
+            if (status === 'aborted') end(id, 'stopped');
+          }).catch(() => {});
+        }).catch(() => {});
+      }
+    } catch (e) {}
+    return promise;
+  };
+
+  // ---- Tier 3: Stock PocketRisu DOM observer fallback ----
+  const domWatch = (() => {
+    let seq = 0;
+    let active = null;
+
+    const findSpinner = () => document.querySelector('button[aria-labelledby="cancel"] .loadmove');
+    const stageOf = (el) => {
+      if (!el || !el.className) return 0;
+      const m = /chat-process-stage-([1-4])/.exec(String(el.className));
+      return m ? Number(m[1]) : 0;
+    };
+    const currentStage = () => stageOf(findSpinner());
+
+    const readNewestChat = () => {
+      const nodes = document.querySelectorAll('.risu-chat');
+      if (!nodes.length) return { idx: -1, text: '', name: '', hasThoughts: false, hasError: false };
+      let best = nodes[nodes.length - 1];
+      let bestIdx = -1;
+      for (const el of nodes) {
+        const rawIdx = el.getAttribute('data-chat-index');
+        const idx = rawIdx !== null ? Number(rawIdx) : -1;
+        if (!Number.isNaN(idx) && idx >= bestIdx) { bestIdx = idx; best = el; }
+      }
+      const hasError = !!best.querySelector('.risu-error');
+      const bodyEl = best.querySelector('.chattext') || best;
+      const hasThoughts = !!bodyEl.querySelector('details');
+      let text = '';
+      try {
+        const clone = bodyEl.cloneNode(true);
+        clone.querySelectorAll('details, .risu-error, script, style, button').forEach((n) => n.remove());
+        text = (clone.textContent || '').replace(/\s+/g, ' ').trim();
+      } catch (e) {}
+      let name = '';
+      const nameEl = best.querySelector('span.text-lg, span.text-xl');
+      if (nameEl) name = (nameEl.textContent || '').trim();
+      return { idx: bestIdx, text, name, hasThoughts, hasError };
+    };
+
+    const emitProgress = (force) => {
+      if (!active) return;
+      const spinner = findSpinner();
+      const stage = stageOf(spinner);
+      const latest = readNewestChat();
+      const isNewMsg = latest.idx > active.baseIdx || (latest.idx === active.baseIdx && latest.text !== active.baseText);
+      const text = isNewMsg ? latest.text : '';
+      const thinking = isNewMsg && latest.hasThoughts && text.length === 0;
+      const extras = stage === 4;
+      if (!force && text.length === active.lastChars && stage === active.lastStage && thinking === active.lastThinking) return;
+      active.lastChars = text.length;
+      active.lastStage = stage;
+      active.lastThinking = thinking;
+      post({
+        type: 'progress',
+        jobId: active.jobId,
+        chars: text.length,
+        preview: text.slice(-TAIL),
+        thinking,
+        extras,
+        stage,
+      });
+    };
+
+    const finish = (cancelledByUpgrade) => {
+      if (!active) return;
+      const cur = active;
+      active = null;
+      if (cur.endTimer) clearTimeout(cur.endTimer);
+      if (cur.pollTimer) clearInterval(cur.pollTimer);
+      if (cancelledByUpgrade) {
+        post({ type: 'end', jobId: cur.jobId, status: 'stopped', chars: 0, preview: '' });
+      } else {
+        const latest = readNewestChat();
+        const isNewMsg = latest.idx > cur.baseIdx || (latest.idx === cur.baseIdx && latest.text !== cur.baseText);
+        const text = isNewMsg ? latest.text : '';
+        const status = cur.aborted ? 'stopped' : (isNewMsg && latest.hasError ? 'failed' : 'done');
+        post({ type: 'end', jobId: cur.jobId, status, chars: text.length, preview: text.slice(-TAIL) });
+      }
+      keepAlive.update();
+    };
+
+    const check = () => {
+      if (pageAnnounces() || hasActiveModelJob()) {
+        if (active) finish(true);
+        return;
+      }
+      const spinner = findSpinner();
+      if (spinner) {
+        if (!active) {
+          const base = readNewestChat();
+          const stage = stageOf(spinner);
+          active = {
+            jobId: 'dom:' + (++seq),
+            baseIdx: base.idx,
+            baseText: base.text,
+            lastChars: -1,
+            lastStage: stage,
+            lastThinking: false,
+            aborted: false,
+            endTimer: null,
+            pollTimer: setInterval(() => { check(); emitProgress(false); }, 1000),
+          };
+          post({ type: 'start', jobId: active.jobId, model: '', title: '', stage });
+          keepAlive.update();
+        } else {
+          if (active.endTimer) { clearTimeout(active.endTimer); active.endTimer = null; }
+          emitProgress(false);
+        }
+      } else if (active && !active.endTimer) {
+        active.endTimer = setTimeout(() => finish(false), 1500);
+      }
+    };
+
+    document.addEventListener('click', (event) => {
+      if (!active) return;
+      const btn = event.target && event.target.closest ? event.target.closest('button[aria-labelledby="cancel"]') : null;
+      if (btn) active.aborted = true;
+    }, true);
+
+    const startObserving = () => {
+      if (!document.body) return;
+      let scheduled = false;
+      const mo = new MutationObserver(() => {
+        if (pageAnnounces() || scheduled) return;
+        scheduled = true;
+        setTimeout(() => { scheduled = false; check(); }, 150);
+      });
+      mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+    };
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', startObserving, { once: true });
+    } else {
+      startObserving();
+    }
+
+    return {
+      isActive: () => active !== null,
+      currentStage,
+      yieldToModelJob: () => { if (active) finish(true); },
+      stop: () => {
+        if (active) active.aborted = true;
+        const btn = document.querySelector('button[aria-labelledby="cancel"]');
+        if (btn) btn.click();
+      },
+    };
+  })();
+
+  // ---- native → page commands (Live Activity stop button, chat deep-link) ----
+  window.__pocketRisuStopGeneration = (jobId) => {
+    if (typeof jobId !== 'string' || !jobId) return;
+    if (jobId.startsWith('chat:')) {
+      window.dispatchEvent(new CustomEvent('pocketrisu:stop', { detail: { id: jobId.slice(5) } }));
+    } else if (jobId.startsWith('dom:')) {
+      domWatch.stop();
+    } else {
+      window.fetch('/api/model-jobs/' + encodeURIComponent(jobId), { method: 'DELETE' }).catch(() => {});
+    }
+  };
+  window.__pocketRisuOpenChat = (jobId) => {
+    if (typeof jobId !== 'string' || !jobId) return;
+    if (jobId.startsWith('chat:')) {
+      window.dispatchEvent(new CustomEvent('pocketrisu:open-chat', { detail: { id: jobId.slice(5) } }));
+    }
+  };
+})();
+"""#
+}
