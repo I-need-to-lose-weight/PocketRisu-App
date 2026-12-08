@@ -1,13 +1,22 @@
 import ActivityKit
 import SwiftUI
+import UIKit
 import UserNotifications
 import WebKit
+
+extension Notification.Name {
+    static let pocketRisuOpenSettings = Notification.Name("com.pocketrisu.app.openSettings")
+}
 
 @main
 struct PocketRisuApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var reloadTrigger = 0
     @State private var showSettings = false
+
+    init() {
+        AppSettings.registerDefaults()
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -32,8 +41,7 @@ struct RootView: View {
     @Binding var showSettings: Bool
     @State private var settings = AppSettings.load()
     @State private var loadError: String?
-    @State private var onboardingURL = ""
-    @State private var onboardingError: String?
+    @State private var isLoading = false
 
     var body: some View {
         ZStack {
@@ -43,74 +51,65 @@ struct RootView: View {
                         strongKeepAlive: settings.strongKeepAlive,
                         reloadToken: reloadTrigger,
                         loadError: $loadError,
-                        onOpenSettings: { showSettings = true })
+                        isLoading: $isLoading)
                 .id(settings)
+
+                if isLoading && loadError == nil {
+                    LoadingPill()
+                        .transition(.opacity)
+                }
+
                 if let loadError {
-                    VStack(spacing: 14) {
-                        Text("페이지를 불러오지 못했습니다").font(.headline)
-                        Text(loadError)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                        HStack(spacing: 12) {
-                            Button("다시 시도") {
-                                self.loadError = nil
-                                reloadTrigger += 1
-                            }
-                            .buttonStyle(.borderedProminent)
-                            Button("앱 설정") {
-                                showSettings = true
-                            }
-                            .buttonStyle(.bordered)
+                    ErrorGlassView(
+                        message: loadError,
+                        onRetry: {
+                            self.loadError = nil
+                            reloadTrigger += 1
+                        },
+                        onOpenSettings: {
+                            showSettings = true
                         }
-                    }
-                    .foregroundStyle(.white)
-                    .padding(24)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color.black)
+                    )
                 }
             } else {
-                VStack(spacing: 16) {
-                    Text("PocketRisu 서버 연결")
-                        .font(.title2.weight(.semibold))
-                    Text("본인의 PocketRisu 서버 주소를 입력하세요.\n(예: https://risu.example.com 또는 http://192.168.0.10:6001)")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                    TextField("https://risu.example.com", text: $onboardingURL)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .padding(12)
-                        .background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
-                        .frame(maxWidth: 420)
-                        .onSubmit { connectOnboarding() }
-                    if let onboardingError {
-                        Text(onboardingError)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
+                LiquidGlassSetupView(
+                    isInitialSetup: true,
+                    onSaved: {
+                        refreshSettingsIfChanged()
+                    },
+                    onReload: {
+                        loadError = nil
+                        reloadTrigger += 1
                     }
-                    HStack(spacing: 12) {
-                        Button("연결") { connectOnboarding() }
-                            .buttonStyle(.borderedProminent)
-                        Button("설정") { showSettings = true }
-                            .buttonStyle(.bordered)
-                    }
-                }
-                .foregroundStyle(.white)
-                .padding(24)
+                )
             }
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showSettings) {
-            SettingsSheet(onReload: {
-                loadError = nil
-                reloadTrigger += 1
-            })
+            LiquidGlassSetupView(
+                isInitialSetup: false,
+                onSaved: {
+                    refreshSettingsIfChanged()
+                    showSettings = false
+                },
+                onReload: {
+                    showSettings = false
+                    loadError = nil
+                    reloadTrigger += 1
+                },
+                onClose: {
+                    showSettings = false
+                }
+            )
             .preferredColorScheme(.dark)
         }
         .onOpenURL { url in
             handleDeepLink(url)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pocketRisuOpenSettings)) { _ in
+            if settings.serverURL != nil {
+                showSettings = true
+            }
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
@@ -125,25 +124,19 @@ struct RootView: View {
 
     private func handleDeepLink(_ url: URL) {
         guard url.scheme?.lowercased() == "pocketrisu" else { return }
+        let host = url.host?.lowercased() ?? ""
+        if host == "settings" {
+            if settings.serverURL != nil { showSettings = true }
+            return
+        }
         let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
         let jobId = comps?.queryItems?.first(where: { $0.name == "jobId" })?.value ?? ""
         guard !jobId.isEmpty else { return }
-        if url.host?.lowercased() == "open" {
+        if host == "open" {
             GenerationTracker.shared.openChat(jobId: jobId)
-        } else if url.host?.lowercased() == "stop" {
+        } else if host == "stop" {
             GenerationTracker.shared.onStopRequested?(jobId)
         }
-    }
-
-    private func connectOnboarding() {
-        let trimmed = onboardingURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard AppSettings.parseServer(trimmed) != nil else {
-            onboardingError = "올바른 서버 주소를 입력해 주세요."
-            return
-        }
-        onboardingError = nil
-        UserDefaults.standard.set(trimmed, forKey: "server_url")
-        refreshSettingsIfChanged()
     }
 
     private func refreshSettingsIfChanged() {
@@ -155,101 +148,356 @@ struct RootView: View {
     }
 }
 
-/// In-app settings sheet (opened via Cmd+, or 3-finger tap).
-private struct SettingsSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    let onReload: () -> Void
+// MARK: - Liquid Glass Native Setup & Settings UI
 
-    @State private var serverText: String = UserDefaults.standard.string(forKey: "server_url") ?? ""
-    @State private var strongKeepAlive: Bool = {
-        UserDefaults.standard.register(defaults: ["strong_keepalive": true])
-        return UserDefaults.standard.bool(forKey: "strong_keepalive")
-    }()
-    @State private var notificationsAllowed: Bool?
-    @State private var liveActivitiesEnabled: Bool = ActivityAuthorizationInfo().areActivitiesEnabled
-    @State private var statusMessage: String?
+private struct AmbientBackdrop: View {
+    var body: some View {
+        ZStack {
+            Color(red: 0.04, green: 0.05, blue: 0.08).ignoresSafeArea()
+            RadialGradient(
+                colors: [Color(red: 0.204, green: 0.827, blue: 0.600).opacity(0.28), .clear],
+                center: .topLeading,
+                startRadius: 20,
+                endRadius: 420
+            )
+            .ignoresSafeArea()
+            RadialGradient(
+                colors: [Color(red: 0.376, green: 0.647, blue: 0.980).opacity(0.24), .clear],
+                center: .topTrailing,
+                startRadius: 20,
+                endRadius: 420
+            )
+            .ignoresSafeArea()
+            RadialGradient(
+                colors: [Color(red: 0.545, green: 0.361, blue: 0.965).opacity(0.22), .clear],
+                center: .bottom,
+                startRadius: 20,
+                endRadius: 460
+            )
+            .ignoresSafeArea()
+        }
+    }
+}
+
+private struct LoadingPill: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            ProgressView()
+                .tint(.white)
+            Text("연결 중…")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.white)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .liquidGlassSurface(cornerRadius: 24)
+    }
+}
+
+private struct ErrorGlassView: View {
+    let message: String
+    let onRetry: () -> Void
+    let onOpenSettings: () -> Void
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section(header: Text("서버"),
-                        footer: Text("본인의 PocketRisu 서버 주소를 입력하세요. (예: https://risu.example.com 또는 http://192.168.0.10:6001)")) {
-                    TextField("https://risu.example.com", text: $serverText)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+        ZStack {
+            AmbientBackdrop()
+            VStack(spacing: 18) {
+                Image(systemName: "wifi.exclamationmark")
+                    .font(.system(size: 36, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.937, green: 0.267, blue: 0.267))
+                Text("페이지를 불러오지 못했습니다")
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(.white)
+                Text(message)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                HStack(spacing: 12) {
+                    Button("다시 시도", action: onRetry)
+                        .liquidGlassProminentButton()
+                    Button("설정", action: onOpenSettings)
+                        .liquidGlassButton()
                 }
-                Section(header: Text("백그라운드"),
-                        footer: Text("켜 두면 생성 중에 웹 페이지에서도 들리지 않는 소리를 재생해 백그라운드에서 멈추지 않게 합니다.")) {
-                    Toggle("강력 유지 모드", isOn: $strongKeepAlive)
-                }
-                Section(header: Text("권한 상태")) {
-                    HStack {
-                        Text("알림")
-                        Spacer()
-                        Text(notificationsAllowed == true ? "허용됨" : (notificationsAllowed == false ? "꺼짐" : "확인 중"))
-                            .foregroundStyle(.secondary)
-                    }
-                    HStack {
-                        Text("라이브 액티비티")
-                        Spacer()
-                        Text(liveActivitiesEnabled ? "허용됨" : "꺼짐")
-                            .foregroundStyle(.secondary)
-                    }
-                    if let url = URL(string: UIApplication.openSettingsURLString) {
-                        Button("시스템 설정 열기") { UIApplication.shared.open(url) }
-                    }
-                }
-                Section(header: Text("도구"), footer: Text("팁: 세 손가락 탭 또는 Cmd+, 로 언제든 설정을 열 수 있고, Cmd+R 로 새로고침합니다.")) {
-                    Button("페이지 새로고침") {
-                        dismiss()
-                        onReload()
-                    }
-                    Button("웹 캐시 비우기 (로그인 유지)") {
-                        let types: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
-                        WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: .distantPast) {
-                            statusMessage = "웹 캐시를 비웠습니다."
-                        }
-                    }
-                    if let statusMessage {
-                        Text(statusMessage).font(.footnote).foregroundStyle(.green)
-                    }
-                }
+                .padding(.top, 4)
             }
-            .navigationTitle("PocketRisu 설정")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("닫기") { dismiss() }
+            .padding(28)
+            .frame(maxWidth: 440)
+            .liquidGlassSurface(cornerRadius: 28)
+            .padding(24)
+        }
+    }
+}
+
+private struct LiquidGlassSetupView: View {
+    let isInitialSetup: Bool
+    let onSaved: () -> Void
+    let onReload: () -> Void
+    var onClose: (() -> Void)? = nil
+
+    @State private var serverText: String = UserDefaults.standard.string(forKey: "server_url") ?? ""
+    @State private var strongKeepAlive: Bool = UserDefaults.standard.object(forKey: "strong_keepalive") as? Bool ?? true
+    @State private var notificationsAllowed: Bool?
+    @State private var liveActivitiesEnabled: Bool = ActivityAuthorizationInfo().areActivitiesEnabled
+    @State private var errorMessage: String?
+    @State private var infoMessage: String?
+
+    var body: some View {
+        ZStack {
+            AmbientBackdrop()
+            ScrollView {
+                VStack(spacing: 22) {
+                    headerView
+                    serverCard
+                    optionsCard
+                    if !isInitialSetup {
+                        toolsCard
+                    }
+                    actionButtons
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("저장") { save() }
-                }
+                .frame(maxWidth: 520)
+                .padding(.horizontal, 20)
+                .padding(.vertical, isInitialSetup ? 44 : 24)
+                .frame(maxWidth: .infinity)
             }
-            .task {
-                let s = await UNUserNotificationCenter.current().notificationSettings()
-                notificationsAllowed = s.authorizationStatus == .authorized || s.authorizationStatus == .provisional
-                liveActivitiesEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .task {
+            let s = await UNUserNotificationCenter.current().notificationSettings()
+            notificationsAllowed = s.authorizationStatus == .authorized || s.authorizationStatus == .provisional
+            liveActivitiesEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
+        }
+    }
+
+    private var headerView: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 6) {
+                Circle().fill(Color(red: 0.376, green: 0.647, blue: 0.980)).frame(width: 8, height: 8)
+                Circle().fill(Color(red: 0.859, green: 0.153, blue: 0.467)).frame(width: 8, height: 8)
+                Circle().fill(Color(red: 0.204, green: 0.827, blue: 0.600)).frame(width: 8, height: 8)
+                Circle().fill(Color(red: 0.545, green: 0.361, blue: 0.965)).frame(width: 8, height: 8)
+            }
+            Text(isInitialSetup ? "PocketRisu 시작하기" : "PocketRisu 설정")
+                .font(.largeTitle.weight(.bold))
+                .foregroundStyle(.white)
+            Text(isInitialSetup
+                 ? "연결할 PocketRisu 서버 주소를 한 번만 입력하면\n다음부터는 바로 채팅 화면으로 열립니다."
+                 : "홈 화면 아이콘 길게 누르기 또는 Cmd+, 로 언제든 열 수 있습니다.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(.bottom, 4)
+    }
+
+    private var serverCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("서버 주소", systemImage: "globe")
+                .font(.headline)
+                .foregroundStyle(.white)
+
+            TextField("https://risu.example.com", text: $serverText)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.go)
+                .onSubmit { save() }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 13)
+                .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(Color.white.opacity(0.16), lineWidth: 1)
+                )
+                .foregroundStyle(.white)
+
+            Text("예: https://risu.example.com 또는 http://192.168.0.10:6001")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            if let errorMessage {
+                Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(Color(red: 0.98, green: 0.45, blue: 0.45))
             }
         }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .liquidGlassSurface(cornerRadius: 24)
+    }
+
+    private var optionsCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("백그라운드 및 알림", systemImage: "bell.badge")
+                .font(.headline)
+                .foregroundStyle(.white)
+
+            Toggle(isOn: $strongKeepAlive) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("강력 유지 모드")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(.white)
+                    Text("응답 생성 중 웹 화면이 백그라운드에서 멈추지 않도록 유지합니다.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .tint(Color(red: 0.204, green: 0.827, blue: 0.600))
+
+            Divider().overlay(Color.white.opacity(0.12))
+
+            HStack {
+                Text("알림")
+                    .foregroundStyle(.white)
+                Spacer()
+                Text(notificationsAllowed == true ? "허용됨" : (notificationsAllowed == false ? "꺼짐" : "확인 중"))
+                    .font(.subheadline)
+                    .foregroundStyle(notificationsAllowed == true ? Color(red: 0.204, green: 0.827, blue: 0.600) : .secondary)
+            }
+            HStack {
+                Text("라이브 액티비티")
+                    .foregroundStyle(.white)
+                Spacer()
+                Text(liveActivitiesEnabled ? "허용됨" : "꺼짐")
+                    .font(.subheadline)
+                    .foregroundStyle(liveActivitiesEnabled ? Color(red: 0.204, green: 0.827, blue: 0.600) : .secondary)
+            }
+
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+                Button {
+                    UIApplication.shared.open(url)
+                } label: {
+                    Label("시스템 설정에서 권한 확인", systemImage: "gearshape")
+                        .font(.subheadline.weight(.medium))
+                        .frame(maxWidth: .infinity)
+                }
+                .liquidGlassButton()
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .liquidGlassSurface(cornerRadius: 24)
+    }
+
+    private var toolsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("도구", systemImage: "wrench.and.screwdriver")
+                .font(.headline)
+                .foregroundStyle(.white)
+
+            HStack(spacing: 12) {
+                Button {
+                    onReload()
+                } label: {
+                    Label("새로고침", systemImage: "arrow.clockwise")
+                        .frame(maxWidth: .infinity)
+                }
+                .liquidGlassButton()
+
+                Button {
+                    let types: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
+                    WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: .distantPast) {
+                        infoMessage = "웹 캐시를 비웠습니다. (로그인 유지)"
+                    }
+                } label: {
+                    Label("캐시 비우기", systemImage: "trash")
+                        .frame(maxWidth: .infinity)
+                }
+                .liquidGlassButton()
+            }
+
+            if let infoMessage {
+                Text(infoMessage)
+                    .font(.footnote)
+                    .foregroundStyle(Color(red: 0.204, green: 0.827, blue: 0.600))
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .liquidGlassSurface(cornerRadius: 24)
+    }
+
+    private var actionButtons: some View {
+        HStack(spacing: 12) {
+            if let onClose {
+                Button("닫기", action: onClose)
+                    .liquidGlassButton()
+            }
+            Button {
+                save()
+            } label: {
+                Text(isInitialSetup ? "연결하고 시작하기" : "저장")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+            }
+            .liquidGlassProminentButton()
+        }
+        .padding(.top, 4)
     }
 
     private func save() {
         let trimmed = serverText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard AppSettings.parseServer(trimmed) != nil else {
-            statusMessage = "서버 주소가 올바르지 않습니다."
+            errorMessage = "올바른 서버 주소를 입력해 주세요."
             return
         }
+        errorMessage = nil
         UserDefaults.standard.set(trimmed, forKey: "server_url")
         UserDefaults.standard.set(strongKeepAlive, forKey: "strong_keepalive")
-        dismiss()
+        onSaved()
     }
 }
 
-/// Values from the Settings bundle (설정 앱 › PocketRisu) or in-app settings sheet.
+// MARK: - iOS 26 Liquid Glass Modifiers (with iOS 17-18 Material fallback)
+
+private extension View {
+    @ViewBuilder
+    func liquidGlassSurface(cornerRadius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular, in: shape)
+        } else {
+            self
+                .background(.ultraThinMaterial, in: shape)
+                .overlay(shape.stroke(Color.white.opacity(0.16), lineWidth: 1))
+                .shadow(color: .black.opacity(0.35), radius: 18, y: 10)
+        }
+    }
+
+    @ViewBuilder
+    func liquidGlassProminentButton() -> some View {
+        if #available(iOS 26.0, *) {
+            self
+                .buttonStyle(.glassProminent)
+                .tint(Color(red: 0.204, green: 0.827, blue: 0.600))
+        } else {
+            self
+                .buttonStyle(.borderedProminent)
+                .tint(Color(red: 0.204, green: 0.827, blue: 0.600))
+        }
+    }
+
+    @ViewBuilder
+    func liquidGlassButton() -> some View {
+        if #available(iOS 26.0, *) {
+            self.buttonStyle(.glass)
+        } else {
+            self.buttonStyle(.bordered)
+        }
+    }
+}
+
+/// Values from the Settings bundle (설정 앱 › PocketRisu) or in-app setup/settings screen.
 struct AppSettings: Equatable, Hashable {
     var serverURL: URL?
     var strongKeepAlive: Bool
+
+    /// Must be called once at app launch, NEVER inside `load()` (registering
+    /// defaults posts `UserDefaults.didChangeNotification` synchronously).
+    static func registerDefaults() {
+        UserDefaults.standard.register(defaults: ["server_url": "", "strong_keepalive": true])
+    }
 
     static func parseServer(_ input: String) -> URL? {
         var raw = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -264,15 +512,16 @@ struct AppSettings: Equatable, Hashable {
 
     static func load() -> AppSettings {
         let defaults = UserDefaults.standard
-        defaults.register(defaults: ["server_url": "", "strong_keepalive": true])
         let raw = defaults.string(forKey: "server_url") ?? ""
-        return AppSettings(serverURL: parseServer(raw), strongKeepAlive: defaults.bool(forKey: "strong_keepalive"))
+        let strong = defaults.object(forKey: "strong_keepalive") as? Bool ?? true
+        return AppSettings(serverURL: parseServer(raw), strongKeepAlive: strong)
     }
 }
 
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        AppSettings.registerDefaults()
         MainActor.assumeIsolated { GenerationTracker.shared.endLeftovers() }
         let downloadsDir = FileManager.default.temporaryDirectory.appendingPathComponent("downloads", isDirectory: true)
         try? FileManager.default.removeItem(at: downloadsDir)
@@ -280,6 +529,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         center.delegate = self
         center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
         return true
+    }
+
+    func application(_ application: UIApplication,
+                     configurationForConnecting connectingSceneSession: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        if options.shortcutItem?.type == "com.pocketrisu.app.settings" {
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .pocketRisuOpenSettings, object: nil)
+            }
+        }
+        let config = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+        config.delegateClass = SceneDelegate.self
+        return config
     }
 
     // In the foreground the answer is on screen already: no banner.
@@ -295,5 +557,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             MainActor.assumeIsolated { GenerationTracker.shared.openChat(jobId: jobId) }
         }
         completionHandler()
+    }
+}
+
+final class SceneDelegate: NSObject, UIWindowSceneDelegate {
+    func windowScene(_ windowScene: UIWindowScene,
+                     performActionFor shortcutItem: UIApplicationShortcutItem,
+                     completionHandler: @escaping (Bool) -> Void) {
+        if shortcutItem.type == "com.pocketrisu.app.settings" {
+            NotificationCenter.default.post(name: .pocketRisuOpenSettings, object: nil)
+            completionHandler(true)
+        } else {
+            completionHandler(false)
+        }
     }
 }

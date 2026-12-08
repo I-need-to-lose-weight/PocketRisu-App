@@ -50,6 +50,17 @@
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
 	<true/>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>gearshape</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>설정</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.pocketrisu.app.settings</string>
+		</dict>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

@@ -7,10 +7,12 @@ struct WebView: UIViewRepresentable {
     let strongKeepAlive: Bool
     let reloadToken: Int
     @Binding var loadError: String?
-    let onOpenSettings: () -> Void
+    @Binding var isLoading: Bool
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(home: url, onLoadError: { loadError = $0 }, onOpenSettings: onOpenSettings)
+        Coordinator(home: url,
+                    onLoadError: { loadError = $0 },
+                    onLoadingChanged: { isLoading = $0 })
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -51,21 +53,19 @@ struct WebView: UIViewRepresentable {
         // SwiftUI already places WebView within the Safe Area; avoid double insets
         // with Stage Manager / external / floating keyboards on iPadOS.
         webView.scrollView.contentInsetAdjustmentBehavior = .never
-        let threeFingerTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleThreeFingerTap))
-        threeFingerTap.numberOfTouchesRequired = 3
-        threeFingerTap.cancelsTouchesInView = false
-        webView.addGestureRecognizer(threeFingerTap)
         context.coordinator.webView = webView
         context.coordinator.attachNativeHandlers()
+        DispatchQueue.main.async { context.coordinator.onLoadingChanged(true) }
         webView.load(URLRequest(url: url))
         return webView
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {
         context.coordinator.onLoadError = { loadError = $0 }
-        context.coordinator.onOpenSettings = onOpenSettings
+        context.coordinator.onLoadingChanged = { isLoading = $0 }
         if context.coordinator.lastReloadToken != reloadToken {
             context.coordinator.lastReloadToken = reloadToken
+            DispatchQueue.main.async { context.coordinator.onLoadingChanged(true) }
             if let current = uiView.url, current.scheme == "http" || current.scheme == "https" {
                 uiView.reload()
             } else {
@@ -80,16 +80,16 @@ struct WebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate {
         let home: URL
         var onLoadError: (String?) -> Void
-        var onOpenSettings: () -> Void
+        var onLoadingChanged: (Bool) -> Void
         var lastReloadToken = 0
         weak var webView: WKWebView?
         private var downloads: [ObjectIdentifier: URL] = [:]
         private var pendingOpenJobId: String?
 
-        init(home: URL, onLoadError: @escaping (String?) -> Void, onOpenSettings: @escaping () -> Void) {
+        init(home: URL, onLoadError: @escaping (String?) -> Void, onLoadingChanged: @escaping (Bool) -> Void) {
             self.home = home
             self.onLoadError = onLoadError
-            self.onOpenSettings = onOpenSettings
+            self.onLoadingChanged = onLoadingChanged
         }
 
         func attachNativeHandlers() {
@@ -99,10 +99,6 @@ struct WebView: UIViewRepresentable {
             GenerationTracker.shared.onOpenChatRequested = { [weak self] jobId in
                 self?.openChat(jobId)
             }
-        }
-
-        @objc func handleThreeFingerTap() {
-            onOpenSettings()
         }
 
         private func openChat(_ jobId: String) {
@@ -139,10 +135,12 @@ struct WebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
             onLoadError(nil)
+            onLoadingChanged(false)
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             onLoadError(nil)
+            onLoadingChanged(false)
             if let jobId = pendingOpenJobId {
                 pendingOpenJobId = nil
                 evaluateBridgeCommand(fn: "__pocketRisuOpenChat", arg: jobId)
@@ -150,10 +148,12 @@ struct WebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            onLoadingChanged(false)
             handleNavigationError(error)
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            onLoadingChanged(false)
             handleNavigationError(error)
         }
 
