@@ -42,6 +42,7 @@ struct RootView: View {
     @State private var settings = AppSettings.load()
     @State private var loadError: String?
     @State private var isLoading = false
+    @State private var availableUpdate: UpdateChecker.Release?
 
     var body: some View {
         ZStack {
@@ -119,6 +120,29 @@ struct RootView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
             refreshSettingsIfChanged()
+        }
+        .task(id: settings.serverURL != nil) {
+            guard settings.serverURL != nil else { return }
+            availableUpdate = await UpdateChecker.checkAutomatically()
+        }
+        .alert(
+            "새 업데이트 있음 (\(availableUpdate?.tag ?? ""))",
+            isPresented: Binding(
+                get: { availableUpdate != nil },
+                set: { if !$0 { availableUpdate = nil } }
+            ),
+            presenting: availableUpdate
+        ) { release in
+            if let ipaURL = release.ipaURL {
+                Button("IPA 다운로드") { UpdateChecker.open(ipaURL) }
+            }
+            Button("릴리즈 페이지 보기") { UpdateChecker.open(release.htmlURL) }
+            Button("이 버전 건너뛰기") { UpdateChecker.skip(tag: release.tag) }
+            Button("나중에", role: .cancel) {}
+        } message: { release in
+            let header = "현재 버전: v\(UpdateChecker.currentVersion) → 최신 버전: \(release.tag)"
+            let body = release.notes.isEmpty ? "" : "\n\n" + String(release.notes.prefix(320)) + (release.notes.count > 320 ? "…" : "")
+            Text(header + body)
         }
     }
 
@@ -212,6 +236,9 @@ private struct LiquidGlassSetupView: View {
     @State private var liveActivitiesEnabled: Bool = ActivityAuthorizationInfo().areActivitiesEnabled
     @State private var errorMessage: String?
     @State private var infoMessage: String?
+    @State private var updateStatus: String?
+    @State private var checkingUpdate = false
+    @State private var foundUpdate: UpdateChecker.Release?
 
     var body: some View {
         ScrollView {
@@ -234,6 +261,25 @@ private struct LiquidGlassSetupView: View {
             let s = await UNUserNotificationCenter.current().notificationSettings()
             notificationsAllowed = s.authorizationStatus == .authorized || s.authorizationStatus == .provisional
             liveActivitiesEnabled = ActivityAuthorizationInfo().areActivitiesEnabled
+        }
+        .alert(
+            "새 업데이트 있음 (\(foundUpdate?.tag ?? ""))",
+            isPresented: Binding(
+                get: { foundUpdate != nil },
+                set: { if !$0 { foundUpdate = nil } }
+            ),
+            presenting: foundUpdate
+        ) { release in
+            if let ipaURL = release.ipaURL {
+                Button("IPA 다운로드") { UpdateChecker.open(ipaURL) }
+            }
+            Button("릴리즈 페이지 보기") { UpdateChecker.open(release.htmlURL) }
+            Button("이 버전 건너뛰기") { UpdateChecker.skip(tag: release.tag) }
+            Button("나중에", role: .cancel) {}
+        } message: { release in
+            let header = "현재 버전: v\(UpdateChecker.currentVersion) → 최신 버전: \(release.tag)"
+            let body = release.notes.isEmpty ? "" : "\n\n" + String(release.notes.prefix(320)) + (release.notes.count > 320 ? "…" : "")
+            Text(header + body)
         }
     }
 
@@ -379,6 +425,42 @@ private struct LiquidGlassSetupView: View {
                     .font(.footnote)
                     .foregroundStyle(Color(red: 0.204, green: 0.827, blue: 0.600))
             }
+
+            Divider().overlay(Color.white.opacity(0.12))
+
+            HStack {
+                Text("앱 버전")
+                    .foregroundStyle(.white)
+                Spacer()
+                Text(updateStatus ?? "v\(UpdateChecker.currentVersion)")
+                    .font(.subheadline)
+                    .foregroundStyle(foundUpdate != nil ? Color(red: 0.204, green: 0.827, blue: 0.600) : .secondary)
+            }
+
+            Button {
+                guard !checkingUpdate else { return }
+                checkingUpdate = true
+                updateStatus = "업데이트 확인 중…"
+                Task {
+                    let result = await UpdateChecker.checkManually()
+                    checkingUpdate = false
+                    switch result {
+                    case .updateAvailable(let release):
+                        updateStatus = "새 버전 \(release.tag) 있음"
+                        foundUpdate = release
+                    case .upToDate(let ver):
+                        updateStatus = "최신 버전입니다 (v\(ver))"
+                    case .failed:
+                        updateStatus = "업데이트 확인 실패"
+                    }
+                }
+            } label: {
+                Label(checkingUpdate ? "확인 중…" : "업데이트 확인", systemImage: "arrow.down.circle")
+                    .font(.subheadline.weight(.medium))
+                    .frame(maxWidth: .infinity)
+            }
+            .disabled(checkingUpdate)
+            .liquidGlassButton()
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)

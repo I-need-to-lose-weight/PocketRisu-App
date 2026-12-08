@@ -32,6 +32,7 @@ class SettingsActivity : ComponentActivity() {
     private lateinit var notifyStatus: TextView
     private lateinit var promoteStatus: TextView
     private lateinit var batteryStatus: TextView
+    private lateinit var updateStatus: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
@@ -105,6 +106,14 @@ class SettingsActivity : ComponentActivity() {
             )
         )
 
+        column.addView(heading("업데이트"))
+        updateStatus = status().apply { text = "현재 버전: v${BuildConfig.VERSION_NAME}" }
+        column.addView(updateStatus)
+        column.addView(button("업데이트 확인") {
+            UpdateChecker.checkManually(this) { msg -> updateStatus.text = msg }
+        })
+        column.addView(note("GitHub Releases에서 새 버전이 올라오면 앱 안에서 바로 APK를 받아 설치할 수 있습니다."))
+
         column.addView(Button(this).apply {
             text = "저장"
             setOnClickListener { save() }
@@ -128,6 +137,7 @@ class SettingsActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        UpdateChecker.resumePendingInstallIfPermitted(this)
         val notifications = NotificationManagerCompat.from(this).areNotificationsEnabled()
         notifyStatus.text = if (notifications) "알림: 켜짐" else "알림: 꺼짐 — 진행 상황과 완료 알림이 보이지 않습니다."
 

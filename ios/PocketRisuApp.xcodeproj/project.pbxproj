@@ -16,6 +16,7 @@
 		9305187C614418F3A91BF101 /* GenerationTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CB9D842608C92974E86A898 /* GenerationTracker.swift */; };
 		AE58A3B6F3011D2F50D90287 /* GenerationAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6540793B2034D6A2E71ADADE /* GenerationAttributes.swift */; };
 		C6A985DECA3FA4D43B353DE1 /* WebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D7172007C88FADE4D1B6C55 /* WebView.swift */; };
+		D4A1F28C9E3B4071A5C28E11 /* UpdateChecker.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4A1F28C9E3B4071A5C28E12 /* UpdateChecker.swift */; };
 		CA7ED2661C3772850ED309DA /* BridgeScript.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55ECCF8999DD3D49F765DD9A /* BridgeScript.swift */; };
 		EB30C889358636317AA3F482 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 0C7468E352C04B6CD41E2B90 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
@@ -56,6 +57,7 @@
 		8CB9D842608C92974E86A898 /* GenerationTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GenerationTracker.swift; sourceTree = "<group>"; };
 		8CE1094A0DE32C661706AF03 /* Settings.bundle */ = {isa = PBXFileReference; lastKnownFileType = wrapper.cfbundle; path = Settings.bundle; sourceTree = "<group>"; };
 		D9648FEFA3AC6F35381101C4 /* PocketRisu.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = PocketRisu.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		D4A1F28C9E3B4071A5C28E12 /* UpdateChecker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateChecker.swift; sourceTree = "<group>"; };
 		E0867042218003528AC60F49 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		E3E58EDE03C8BBEDAB457203 /* PocketRisuApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PocketRisuApp.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -71,6 +73,7 @@
 				257E5442409924AA4868DD09 /* KeepAlive.swift */,
 				E3E58EDE03C8BBEDAB457203 /* PocketRisuApp.swift */,
 				8CE1094A0DE32C661706AF03 /* Settings.bundle */,
+				D4A1F28C9E3B4071A5C28E12 /* UpdateChecker.swift */,
 				2D7172007C88FADE4D1B6C55 /* WebView.swift */,
 			);
 			path = App;
@@ -222,6 +225,7 @@
 				9305187C614418F3A91BF101 /* GenerationTracker.swift in Sources */,
 				73BD6A34D6E7B88EB2FF5923 /* KeepAlive.swift in Sources */,
 				0A132558CFC760660F639123 /* PocketRisuApp.swift in Sources */,
+				D4A1F28C9E3B4071A5C28E11 /* UpdateChecker.swift in Sources */,
 				C6A985DECA3FA4D43B353DE1 /* WebView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -272,7 +276,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -292,7 +296,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.0.2;
+				MARKETING_VERSION = 1.0.3;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -356,7 +360,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = "";
 				ENABLE_NS_ASSERTIONS = NO;
@@ -370,7 +374,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 1.0.2;
+				MARKETING_VERSION = 1.0.3;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";

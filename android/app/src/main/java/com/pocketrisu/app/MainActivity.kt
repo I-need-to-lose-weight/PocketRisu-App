@@ -125,6 +125,10 @@ class MainActivity : ComponentActivity() {
         }
 
         showPage()
+        UpdateChecker.cleanupOldApks(this)
+        if (settings?.serverUrl != null) {
+            UpdateChecker.checkAutomatically(this)
+        }
     }
 
     override fun onStart() {
@@ -139,6 +143,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        UpdateChecker.resumePendingInstallIfPermitted(this)
         // Back from 설정 with a new address or option: stop old jobs and start the page over.
         if (AppSettings.load(this) != settings) {
             GenerationTracker.pageWasLost(allowRecovery = false)
