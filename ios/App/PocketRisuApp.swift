@@ -150,35 +150,6 @@ struct RootView: View {
 
 // MARK: - Liquid Glass Native Setup & Settings UI
 
-private struct AmbientBackdrop: View {
-    var body: some View {
-        ZStack {
-            Color(red: 0.04, green: 0.05, blue: 0.08).ignoresSafeArea()
-            RadialGradient(
-                colors: [Color(red: 0.204, green: 0.827, blue: 0.600).opacity(0.28), .clear],
-                center: .topLeading,
-                startRadius: 20,
-                endRadius: 420
-            )
-            .ignoresSafeArea()
-            RadialGradient(
-                colors: [Color(red: 0.376, green: 0.647, blue: 0.980).opacity(0.24), .clear],
-                center: .topTrailing,
-                startRadius: 20,
-                endRadius: 420
-            )
-            .ignoresSafeArea()
-            RadialGradient(
-                colors: [Color(red: 0.545, green: 0.361, blue: 0.965).opacity(0.22), .clear],
-                center: .bottom,
-                startRadius: 20,
-                endRadius: 460
-            )
-            .ignoresSafeArea()
-        }
-    }
-}
-
 private struct LoadingPill: View {
     var body: some View {
         HStack(spacing: 10) {
@@ -201,7 +172,7 @@ private struct ErrorGlassView: View {
 
     var body: some View {
         ZStack {
-            AmbientBackdrop()
+            Color.black.opacity(0.7).ignoresSafeArea()
             VStack(spacing: 18) {
                 Image(systemName: "wifi.exclamationmark")
                     .font(.system(size: 36, weight: .semibold))
@@ -243,25 +214,22 @@ private struct LiquidGlassSetupView: View {
     @State private var infoMessage: String?
 
     var body: some View {
-        ZStack {
-            AmbientBackdrop()
-            ScrollView {
-                VStack(spacing: 22) {
-                    headerView
-                    serverCard
-                    optionsCard
-                    if !isInitialSetup {
-                        toolsCard
-                    }
-                    actionButtons
+        ScrollView {
+            VStack(spacing: 22) {
+                headerView
+                serverCard
+                optionsCard
+                if !isInitialSetup {
+                    toolsCard
                 }
-                .frame(maxWidth: 520)
-                .padding(.horizontal, 20)
-                .padding(.vertical, isInitialSetup ? 44 : 24)
-                .frame(maxWidth: .infinity)
+                actionButtons
             }
-            .scrollDismissesKeyboard(.interactively)
+            .frame(maxWidth: 520)
+            .padding(.horizontal, 20)
+            .padding(.vertical, isInitialSetup ? 44 : 24)
+            .frame(maxWidth: .infinity)
         }
+        .scrollDismissesKeyboard(.interactively)
         .task {
             let s = await UNUserNotificationCenter.current().notificationSettings()
             notificationsAllowed = s.authorizationStatus == .authorized || s.authorizationStatus == .provisional
