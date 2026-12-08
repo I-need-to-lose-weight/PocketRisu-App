@@ -28,6 +28,7 @@ struct GenerationLiveActivity: Widget {
                         ProgressView()
                             .progressViewStyle(.circular)
                             .tint(context.state.phase.tint)
+                            .id(context.state.phase)
                             .controlSize(.small)
                             .padding(.leading, 6)
                     }
@@ -167,6 +168,7 @@ private struct StageBadge: View {
                 ProgressView()
                     .progressViewStyle(.circular)
                     .tint(phase.tint)
+                    .id(phase)
                     .controlSize(.mini)
             }
             Text(phase.title)

@@ -35,10 +35,10 @@ index 8918028f..38d4f87f 100644
 \ No newline at end of file
 diff --git a/src/ts/generationEvents.test.ts b/src/ts/generationEvents.test.ts
 new file mode 100644
-index 00000000..43f72363
+index 00000000..b78ca8de
 --- /dev/null
 +++ b/src/ts/generationEvents.test.ts
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,193 @@
 +import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 +
 +const db = vi.hoisted(() => ({
@@ -194,6 +194,15 @@ index 00000000..43f72363
 +        expect(events.at(-1)).toMatchObject({ type: 'progress', id: 'c1', stage: 4 })
 +    })
 +
++    it('promotes stale stage 1/2 to stage 3 once answer text or thoughts arrive', () => {
++        startGeneration('c1', 'g1')
++        setGenerationStage('c1', 2)
++        expect(events.at(-1)).toMatchObject({ type: 'progress', id: 'c1', stage: 2 })
++        messages().push({ role: 'char', data: 'Main answer' })
++        vi.advanceTimersByTime(1000)
++        expect(events.at(-1)).toMatchObject({ type: 'progress', id: 'c1', chars: 11, stage: 3 })
++    })
++
 +    it('clears an old aborted controller when a new generation starts in the grace window', () => {
 +        const controller = new AbortController()
 +        registerAbort('c1', controller)
@@ -225,7 +234,7 @@ index 00000000..43f72363
 +})
 diff --git a/src/ts/generationEvents.ts b/src/ts/generationEvents.ts
 new file mode 100644
-index 00000000..b8a97e72
+index 00000000..fa31e433
 --- /dev/null
 +++ b/src/ts/generationEvents.ts
 @@ -0,0 +1,261 @@
@@ -395,7 +404,7 @@ index 00000000..b8a97e72
 +function pushProgressFor(chatKey: string, t: Tracked, forceStage = false) {
 +    if (t.endTimer) return
 +    const { text, thinking, extras } = currentAnswer(chatKey, t)
-+    const effectiveStage = extras ? 4 : t.lastStage
++    const effectiveStage = extras ? 4 : ((text.length > 0 || thinking) && (t.lastStage === 1 || t.lastStage === 2) ? 3 : t.lastStage)
 +    if (!forceStage && text.length === t.lastChars && thinking === t.lastThinking && extras === t.lastExtras) return
 +    t.lastChars = text.length
 +    t.lastThinking = thinking
@@ -523,3 +532,29 @@ index fd6ecc34..2e47c413 100644
  }
  
  // keepPendingAbort: the auto-continue/resend restart paths end and immediately
+diff --git a/src/ts/process/index.svelte.ts b/src/ts/process/index.svelte.ts
+index 325cc372..3e5ad5dd 100644
+--- a/src/ts/process/index.svelte.ts
++++ b/src/ts/process/index.svelte.ts
+@@ -1734,12 +1734,19 @@ async function runSendChat(chatProcessIndex = -1,arg:{
+             }
+             streamingFlushTimer = setTimeout(() => {
+                 streamingFlushTimer = null
+-                streamingFlushFrame = requestAnimationFrame(() => {
+-                    streamingFlushFrame = null
++                const runFlush = () => {
+                     void flushStreamingDisplay().catch((error) => {
+                         streamingFlushError ??= error
+                         void reader.cancel().catch(() => {})
+                     })
++                }
++                if (typeof document !== 'undefined' && document.hidden) {
++                    runFlush()
++                    return
++                }
++                streamingFlushFrame = requestAnimationFrame(() => {
++                    streamingFlushFrame = null
++                    runFlush()
+                 })
+             }, streamingDisplayFlushDelay)
+         }

@@ -62,7 +62,7 @@ object GenerationTracker {
         var firstTextAt = 0L
         var lastEvent = SystemClock.elapsedRealtime()
         var lastPushed = 0L
-        var pushPending = false
+        var pendingPush: Runnable? = null
 
         val subtitle: String get() = listOf(title, model).filter { it.isNotEmpty() }.joinToString(" · ")
     }
@@ -237,16 +237,25 @@ object GenerationTracker {
         if (chars > 0 && job.firstTextAt == 0L) job.firstTextAt = job.lastEvent
         job.chars = chars
         job.preview = clip(preview)
-        job.phase = phaseFor(stage, chars, thinking, extras)
-        schedulePush(job)
+        val previousPhase = job.phase
+        val phase = phaseFor(stage, chars, thinking, extras)
+        job.phase = phase
+        val phaseChanged = phase != previousPhase
+        val briefMemoryExit = previousPhase == Phase.MEMORY && phase == Phase.PREPARING
+        schedulePush(
+            job,
+            immediate = phaseChanged && !briefMemoryExit,
+            coalesceDelayMs = if (briefMemoryExit) 150L else null,
+        )
     }
 
     private fun phaseFor(stage: Int, chars: Int, thinking: Boolean, extras: Boolean): Phase = when {
         extras || stage == 4 -> Phase.EXTRAS
-        stage == 2 -> Phase.MEMORY
-        stage == 1 -> Phase.PREPARING
         chars > 0 -> Phase.WRITING
         thinking -> Phase.THINKING
+        stage == 3 -> Phase.WAITING
+        stage == 2 -> Phase.MEMORY
+        stage == 1 -> Phase.PREPARING
         else -> Phase.WAITING
     }
 
@@ -260,6 +269,8 @@ object GenerationTracker {
 
     private fun end(jobId: String, notifyPhase: Phase?) {
         val job = jobs.remove(jobId) ?: return
+        job.pendingPush?.let { main.removeCallbacks(it) }
+        job.pendingPush = null
         val nm = NotificationManagerCompat.from(app)
         val s = service
         if (s != null && foregroundId == job.notificationId) {
@@ -289,17 +300,34 @@ object GenerationTracker {
 
     // ---- notifications ----
 
-    private fun schedulePush(job: Job) {
-        val wait = job.lastPushed + MIN_PUSH_INTERVAL_MS - SystemClock.elapsedRealtime()
-        if (wait <= 0) {
+    private fun schedulePush(job: Job, immediate: Boolean = false, coalesceDelayMs: Long? = null) {
+        if (immediate) {
+            job.pendingPush?.let { main.removeCallbacks(it) }
+            job.pendingPush = null
             post(job)
-        } else if (!job.pushPending) {
-            job.pushPending = true
-            main.postDelayed({
-                job.pushPending = false
-                if (jobs[job.jobId] === job) post(job)
-            }, wait)
+            return
         }
+        val wait: Long
+        if (coalesceDelayMs != null) {
+            job.pendingPush?.let { main.removeCallbacks(it) }
+            job.pendingPush = null
+            wait = coalesceDelayMs
+        } else {
+            wait = job.lastPushed + MIN_PUSH_INTERVAL_MS - SystemClock.elapsedRealtime()
+            if (wait <= 0L) {
+                job.pendingPush?.let { main.removeCallbacks(it) }
+                job.pendingPush = null
+                post(job)
+                return
+            }
+            if (job.pendingPush != null) return
+        }
+        val task = Runnable {
+            job.pendingPush = null
+            if (jobs[job.jobId] === job) post(job)
+        }
+        job.pendingPush = task
+        main.postDelayed(task, wait)
     }
 
     private fun post(job: Job) {

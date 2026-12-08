@@ -23,6 +23,7 @@ final class GenerationTracker {
 
     private var tracked: [String: Tracked] = [:]
     private var pendingPush: [String: Task<Void, Never>] = [:]
+    private var updateTasks: [String: Task<Void, Never>] = [:]
     private var watchdog: Timer?
     private var recoveryTask: Task<Void, Never>?
     private var stopObserver: NSObjectProtocol?
@@ -195,6 +196,7 @@ final class GenerationTracker {
         if chars > 0 && t.firstTextAt == nil { t.firstTextAt = now }
         t.state.chars = chars
         t.state.preview = Self.clip(preview)
+        let previousPhase = t.state.phase
         let phase = Self.phaseFor(stage: stage, chars: chars, thinking: thinking, extras: extras)
         t.state.phase = phase
         if phase == .writing, let first = t.firstTextAt {
@@ -211,15 +213,19 @@ final class GenerationTracker {
             recoveryTask?.cancel()
             recoveryTask = nil
         }
-        schedulePush(jobId)
+        let phaseChanged = phase != previousPhase
+        let briefMemoryExit = previousPhase == .memory && phase == .preparing
+        schedulePush(jobId, immediate: phaseChanged && !briefMemoryExit,
+                     coalesceDelay: briefMemoryExit ? 0.15 : nil)
     }
 
     private static func phaseFor(stage: Int, chars: Int, thinking: Bool, extras: Bool) -> GenerationAttributes.ContentState.Phase {
         if extras || stage == 4 { return .extras }
-        if stage == 2 { return .memory }
-        if stage == 1 { return .preparing }
         if chars > 0 { return .writing }
         if thinking { return .thinking }
+        if stage == 3 { return .waiting }
+        if stage == 2 { return .memory }
+        if stage == 1 { return .preparing }
         return .waiting
     }
 
@@ -239,6 +245,7 @@ final class GenerationTracker {
     private func end(jobId: String, finalState: GenerationAttributes.ContentState?) {
         guard let t = tracked.removeValue(forKey: jobId) else { return }
         pendingPush.removeValue(forKey: jobId)?.cancel()
+        let previousUpdate = updateTasks.removeValue(forKey: jobId)
         if let activity = t.activity {
             let state = finalState ?? {
                 var s = t.state
@@ -251,7 +258,10 @@ final class GenerationTracker {
             let policy: ActivityUIDismissalPolicy = state.phase == .done || state.phase == .failed
                 ? .after(Date().addingTimeInterval(15 * 60))
                 : .immediate
-            Task { await activity.end(.init(state: state, staleDate: nil), dismissalPolicy: policy) }
+            Task {
+                _ = await previousUpdate?.value
+                await activity.end(.init(state: state, staleDate: nil), dismissalPolicy: policy)
+            }
         }
         if tracked.isEmpty {
             KeepAlive.shared.stop()
@@ -265,21 +275,33 @@ final class GenerationTracker {
         }
     }
 
-    private func schedulePush(_ jobId: String) {
+    private func schedulePush(_ jobId: String, immediate: Bool = false, coalesceDelay: TimeInterval? = nil) {
         guard let t = tracked[jobId], t.activity != nil else { return }
-        let wait = t.lastPushed.addingTimeInterval(minPushInterval).timeIntervalSinceNow
-        if wait <= 0 {
+        if immediate {
             pendingPush.removeValue(forKey: jobId)?.cancel()
             push(jobId)
-        } else if pendingPush[jobId] == nil {
-            let token = t.token
-            pendingPush[jobId] = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
-                guard !Task.isCancelled, let self else { return }
-                self.pendingPush.removeValue(forKey: jobId)
-                guard self.tracked[jobId]?.token == token else { return }
-                self.push(jobId)
+            return
+        }
+        let wait: TimeInterval
+        if let coalesceDelay {
+            pendingPush.removeValue(forKey: jobId)?.cancel()
+            wait = coalesceDelay
+        } else {
+            wait = t.lastPushed.addingTimeInterval(minPushInterval).timeIntervalSinceNow
+            if wait <= 0 {
+                pendingPush.removeValue(forKey: jobId)?.cancel()
+                push(jobId)
+                return
             }
+            if pendingPush[jobId] != nil { return }
+        }
+        let token = t.token
+        pendingPush[jobId] = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            guard !Task.isCancelled, let self else { return }
+            self.pendingPush.removeValue(forKey: jobId)
+            guard self.tracked[jobId]?.token == token else { return }
+            self.push(jobId)
         }
     }
 
@@ -288,7 +310,11 @@ final class GenerationTracker {
         t.lastPushed = Date()
         tracked[jobId] = t
         let state = t.state
-        Task { await activity.update(.init(state: state, staleDate: nil)) }
+        let previous = updateTasks[jobId]
+        updateTasks[jobId] = Task {
+            _ = await previous?.value
+            await activity.update(.init(state: state, staleDate: nil))
+        }
     }
 
     private func startWatchdog() {

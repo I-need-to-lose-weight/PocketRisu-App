@@ -50,12 +50,14 @@ enum BridgeScript {
     return false;
   };
 
+  const mainJobStage = () => (domWatch.currentStage() === 4 ? 4 : 3);
+
   const track = (jobId, model) => {
     if (!jobId || jobs.has(jobId) || pageAnnounces()) return;
     if (domWatch.isActive()) domWatch.yieldToModelJob();
     jobs.set(jobId, { chars: 0, tail: '', thought: false, lastStatus: 'running',
                       upstreamFailed: false, ended: false, sentAt: 0, timer: null });
-    post({ type: 'start', jobId, model: model || '', stage: domWatch.currentStage() });
+    post({ type: 'start', jobId, model: model || '', stage: mainJobStage() });
     keepAlive.update();
   };
 
@@ -68,7 +70,7 @@ enum BridgeScript {
       return;
     }
     job.sentAt = now;
-    const stage = domWatch.currentStage();
+    const stage = mainJobStage();
     post({
       type: 'progress',
       jobId,
@@ -247,11 +249,61 @@ enum BridgeScript {
       if (ctx) ctx.suspend().catch(() => {});
     };
     return {
+      isRunning: running,
       update() {
         if (!window.__pocketRisuStrongKeepAlive) return;
         try { running() ? start() : stop(); } catch (e) {}
       }
     };
+  })();
+
+  // ---- background rAF fallback while generating ----
+  // PocketRisu coalesces streaming chunks through requestAnimationFrame, which
+  // WebKit pauses while the app is backgrounded/locked. Without this shim,
+  // chat.message stays empty until streaming finishes right before Lightboard.
+  (() => {
+    const origRAF = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : null;
+    const origCAF = window.cancelAnimationFrame ? window.cancelAnimationFrame.bind(window) : null;
+    if (!origRAF || !origCAF) return;
+    let nextId = 1;
+    const pending = new Map(); // syntheticId -> { kind: 'raf'|'timer', realId, cb }
+    window.requestAnimationFrame = (cb) => {
+      if (typeof cb !== 'function') return origRAF(cb);
+      const id = nextId++;
+      if (document.hidden && keepAlive.isRunning()) {
+        const realId = setTimeout(() => {
+          pending.delete(id);
+          cb(performance.now());
+        }, 125);
+        pending.set(id, { kind: 'timer', realId, cb });
+      } else {
+        const realId = origRAF((ts) => {
+          pending.delete(id);
+          cb(ts);
+        });
+        pending.set(id, { kind: 'raf', realId, cb });
+      }
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => {
+      const entry = pending.get(id);
+      if (!entry) return origCAF(id);
+      pending.delete(id);
+      if (entry.kind === 'timer') clearTimeout(entry.realId);
+      else origCAF(entry.realId);
+    };
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden || !keepAlive.isRunning()) return;
+      for (const [id, entry] of Array.from(pending.entries())) {
+        if (entry.kind !== 'raf') continue;
+        origCAF(entry.realId);
+        const realId = setTimeout(() => {
+          pending.delete(id);
+          entry.cb(performance.now());
+        }, 125);
+        pending.set(id, { kind: 'timer', realId, cb: entry.cb });
+      }
+    });
   })();
 
   // ---- generations the page announces ----
@@ -385,12 +437,13 @@ enum BridgeScript {
     const emitProgress = (force) => {
       if (!active) return;
       const spinner = findSpinner();
-      const stage = stageOf(spinner);
+      const rawStage = stageOf(spinner);
       const latest = readNewestChat();
       const isNewMsg = latest.idx > active.baseIdx || (latest.idx === active.baseIdx && latest.text !== active.baseText);
       const text = isNewMsg ? latest.text : '';
       const thinking = isNewMsg && latest.hasThoughts && text.length === 0;
-      const extras = stage === 4;
+      const extras = rawStage === 4;
+      const stage = extras ? 4 : ((text.length > 0 || thinking) && rawStage < 3 ? 3 : rawStage);
       if (!force && text.length === active.lastChars && stage === active.lastStage && thinking === active.lastThinking) return;
       active.lastChars = text.length;
       active.lastStage = stage;
