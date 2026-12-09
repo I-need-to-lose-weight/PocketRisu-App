@@ -565,14 +565,89 @@
     };
   }
 
+  const sniffImageMime = (u8) => {
+    if (!u8 || u8.length < 12) return '';
+    if (u8[0] === 0x89 && u8[1] === 0x50 && u8[2] === 0x4E && u8[3] === 0x47) return 'image/png';
+    if (u8[0] === 0xFF && u8[1] === 0xD8 && u8[2] === 0xFF) return 'image/jpeg';
+    if (u8[0] === 0x47 && u8[1] === 0x49 && u8[2] === 0x46 && u8[3] === 0x38) return 'image/gif';
+    if (u8[0] === 0x52 && u8[1] === 0x49 && u8[2] === 0x46 && u8[3] === 0x46 &&
+        u8[8] === 0x57 && u8[9] === 0x45 && u8[10] === 0x42 && u8[11] === 0x50) return 'image/webp';
+    return '';
+  };
+
+  const dataUrlToBlob = (href) => {
+    const comma = href.indexOf(',');
+    if (comma < 0) throw new Error('Invalid data URL');
+    const meta = href.slice(5, comma);
+    const body = href.slice(comma + 1);
+    const isBase64 = /;base64$/i.test(meta);
+    const mime = meta.replace(/;base64$/i, '').split(';')[0].trim() || 'application/octet-stream';
+    if (isBase64) {
+      const bin = atob(body.replace(/\s+/g, ''));
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new Blob([bytes], { type: mime });
+    }
+    return new Blob([decodeURIComponent(body)], { type: mime });
+  };
+
+  const pendingRelayAcks = new Map();
+  window.addEventListener('message', (event) => {
+    const d = event.data;
+    if (d && d.__pocketRisuSaveBlobAck === true && typeof d.reqId === 'string') {
+      const resolve = pendingRelayAcks.get(d.reqId);
+      if (resolve) {
+        pendingRelayAcks.delete(d.reqId);
+        resolve(true);
+      }
+    }
+  });
+
+  const relayBlobToSubframes = (href, name) => {
+    const frames = document.querySelectorAll('iframe');
+    if (!frames.length) return Promise.resolve(false);
+    const reqId = Date.now().toString(36) + Math.random().toString(36).slice(2);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        pendingRelayAcks.delete(reqId);
+        resolve(false);
+      }, 1500);
+      pendingRelayAcks.set(reqId, (ok) => {
+        clearTimeout(timer);
+        resolve(ok);
+      });
+      for (const f of frames) {
+        try {
+          f.contentWindow && f.contentWindow.postMessage({ __pocketRisuSaveBlob: true, href, name: name || '', reqId }, '*');
+        } catch (e) {}
+      }
+    });
+  };
+
   const saveInPage = async (href, name) => {
     const id = Date.now().toString(36) + Math.random().toString(36).slice(2);
     const isBlob = /^blob:/i.test(href || '');
+    const isData = /^data:/i.test(href || '');
     if (isBlob) readingBlobs.add(href);
     let blob;
     try {
-      blob = await (await origFetch(href)).blob();
+      if (isData) {
+        try {
+          const res = await origFetch(href);
+          blob = res.ok ? await res.blob() : dataUrlToBlob(href);
+        } catch (e) {
+          blob = dataUrlToBlob(href);
+        }
+      } else {
+        const res = await origFetch(href, { credentials: 'include' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        blob = await res.blob();
+      }
     } catch (e) {
+      if (isBlob) {
+        const claimed = await relayBlobToSubframes(href, name);
+        if (claimed) return;
+      }
       post({ type: 'download-error', id, name: name || '', message: String(e && e.message || e) });
       return;
     } finally {
@@ -584,7 +659,15 @@
       }
     }
     try {
-      post({ type: 'download-begin', id, name: name || '', mime: blob.type || '', size: blob.size });
+      let mime = blob.type || '';
+      if (!mime || mime === 'application/octet-stream') {
+        try {
+          const head = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
+          const sniffed = sniffImageMime(head);
+          if (sniffed) mime = sniffed;
+        } catch (e) {}
+      }
+      post({ type: 'download-begin', id, name: name || '', mime, size: blob.size });
       const CHUNK = 256 * 1024;
       for (let off = 0; off < blob.size; off += CHUNK) {
         const bytes = new Uint8Array(await blob.slice(off, off + CHUNK).arrayBuffer());
@@ -602,7 +685,7 @@
       post({ type: 'download-error', id, name: name || '', message: String(e && e.message || e) });
     }
   };
-  // The app calls this for a blob: URL that reached its download listener anyway.
+  // The app calls this for a blob:/data:/same-origin image URL (DownloadListener or long-press).
   window.__pocketRisuSaveBlob = (href, name) => { saveInPage(href, name); };
 
   const inPageUrl = (href) => /^(blob|data):/i.test(href || '');

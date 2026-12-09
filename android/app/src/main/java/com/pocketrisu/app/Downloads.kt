@@ -18,6 +18,9 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URLDecoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
@@ -27,7 +30,13 @@ import java.util.concurrent.Executors
  * - blob:/data: files are read by the page script and arrive in base64 pieces.
  */
 class Downloads(private val context: Context) {
-    private class Pending(val name: String, val mime: String, val file: File, val out: FileOutputStream)
+    private class Pending(
+        val name: String,
+        val mime: String,
+        val file: File,
+        val out: FileOutputStream,
+        var bytesWritten: Long = 0L,
+    )
 
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -82,7 +91,12 @@ class Downloads(private val context: Context) {
                 io.execute {
                     val p = pending[id] ?: return@execute
                     try {
-                        p.out.write(Base64.decode(data, Base64.DEFAULT))
+                        val decoded = Base64.decode(data, Base64.DEFAULT)
+                        p.bytesWritten += decoded.size
+                        if (p.bytesWritten > MAX_DOWNLOAD_BYTES) {
+                            throw IllegalStateException("File too large")
+                        }
+                        p.out.write(decoded)
                     } catch (e: Exception) {
                         fail(id, p.name, e)
                     }
@@ -194,9 +208,13 @@ class Downloads(private val context: Context) {
 
     private fun safeName(raw: String, mime: String): String {
         var name = raw.substringAfterLast('/').replace(Regex("[\\\\:*?\"<>|\\u0000-\\u001f]"), "_").trim()
-        if (name.isEmpty() || name == "." || name == "..") {
-            val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
-            name = if (ext != null) "download.$ext" else "download"
+        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+        if (name.isEmpty() || name == "." || name == ".." || name.equals("downloadfile.bin", ignoreCase = true)) {
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.ROOT).format(Date())
+            name = if (ext != null) "PocketRisu_$stamp.$ext" else "PocketRisu_$stamp"
+        } else if (ext != null && (!name.contains('.') || name.endsWith(".bin", ignoreCase = true))) {
+            val base = if (name.endsWith(".bin", ignoreCase = true)) name.dropLast(4) else name
+            name = "$base.$ext"
         }
         return name
     }
@@ -207,5 +225,6 @@ class Downloads(private val context: Context) {
 
     private companion object {
         const val TAG = "Downloads"
+        const val MAX_DOWNLOAD_BYTES = 150L * 1024 * 1024
     }
 }

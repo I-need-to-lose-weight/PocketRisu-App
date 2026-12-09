@@ -3,7 +3,10 @@ package com.pocketrisu.app
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -211,17 +214,29 @@ class MainActivity : ComponentActivity() {
         val origin = AppSettings.originOf(home)
         val script = "window.__pocketRisuStrongKeepAlive = $strongKeepAlive;\n" +
             assets.open("bridge.js").bufferedReader().use { it.readText() }
+        val subframeDownloadScript = assets.open("subframe_download.js").bufferedReader().use { it.readText() }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             WebViewCompat.addWebMessageListener(wv, "pocketrisu", setOf(origin)) { _, message, _, isMainFrame, _ ->
                 if (!isMainFrame) return@addWebMessageListener
                 val json = try { JSONObject(message.data ?: return@addWebMessageListener) } catch (e: Exception) { return@addWebMessageListener }
                 if (!downloads.handle(json)) GenerationTracker.handle(json)
             }
+            // Download-only channel for sandboxed V3 plugin iframes (opaque `null` origin,
+            // e.g. Asset Maid) whose `blob:null/...` URLs cannot be fetched from the main frame.
+            WebViewCompat.addWebMessageListener(wv, "pocketrisuDownload", setOf("*")) { view, message, _, _, _ ->
+                val currentUrl = view.url ?: return@addWebMessageListener
+                if (AppSettings.originOf(Uri.parse(currentUrl)) != origin) return@addWebMessageListener
+                val json = try { JSONObject(message.data ?: return@addWebMessageListener) } catch (e: Exception) { return@addWebMessageListener }
+                downloads.handle(json)
+            }
         } else {
             Log.w(TAG, "WebView too old for WebMessageListener: generation tracking is off")
         }
         val documentStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
-        if (documentStart) WebViewCompat.addDocumentStartJavaScript(wv, script, setOf(origin))
+        if (documentStart) {
+            WebViewCompat.addDocumentStartJavaScript(wv, script, setOf(origin))
+            WebViewCompat.addDocumentStartJavaScript(wv, subframeDownloadScript, setOf("*"))
+        }
 
         wv.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -358,7 +373,11 @@ class MainActivity : ComponentActivity() {
         }
 
         wv.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-            if (url.startsWith("blob:") || url.startsWith("data:")) {
+            val parsed = try { Uri.parse(url) } catch (_: Exception) { null }
+            val isSameOriginSw = parsed != null &&
+                AppSettings.originOf(parsed) == origin &&
+                (parsed.path?.startsWith("/sw/") == true)
+            if (url.startsWith("blob:") || url.startsWith("data:") || isSameOriginSw) {
                 val name = android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType)
                 wv.evaluateJavascript(
                     "window.__pocketRisuSaveBlob && window.__pocketRisuSaveBlob(${JSONObject.quote(url)}, ${JSONObject.quote(name)})",
@@ -369,8 +388,60 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        // Long-press on any image (chat illustration, inlay, or plugin viewer) to save it.
+        wv.setOnLongClickListener { view ->
+            val hit = (view as? WebView)?.hitTestResult ?: return@setOnLongClickListener false
+            if (hit.type != WebView.HitTestResult.IMAGE_TYPE &&
+                hit.type != WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+            ) {
+                return@setOnLongClickListener false
+            }
+            val imageUrl = hit.extra?.takeIf { it.isNotBlank() } ?: return@setOnLongClickListener false
+            showImageContextMenu(wv, imageUrl, origin)
+            true
+        }
+
         applyRendererPriority(GenerationTracker.isRunning, wv)
         return wv
+    }
+
+    private fun showImageContextMenu(wv: WebView, imageUrl: String, homeOrigin: String) {
+        val isHttp = imageUrl.startsWith("http://", ignoreCase = true) ||
+            imageUrl.startsWith("https://", ignoreCase = true)
+        val items = if (isHttp) arrayOf("이미지 저장", "이미지 주소 복사") else arrayOf("이미지 저장")
+        AlertDialog.Builder(this)
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> saveLongPressedImage(wv, imageUrl, homeOrigin)
+                    1 -> {
+                        val cm = getSystemService(ClipboardManager::class.java)
+                        cm?.setPrimaryClip(ClipData.newPlainText("image_url", imageUrl))
+                        Toast.makeText(this, "이미지 주소를 복사했어요.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun saveLongPressedImage(wv: WebView, imageUrl: String, homeOrigin: String) {
+        val parsed = try { Uri.parse(imageUrl) } catch (_: Exception) { null }
+        val sameOrigin = parsed != null && AppSettings.originOf(parsed) == homeOrigin
+        if (imageUrl.startsWith("blob:", ignoreCase = true) ||
+            imageUrl.startsWith("data:", ignoreCase = true) ||
+            sameOrigin
+        ) {
+            val guessed = if (sameOrigin && parsed?.path?.startsWith("/api/asset/") != true && parsed?.path?.startsWith("/sw/") != true) {
+                android.webkit.URLUtil.guessFileName(imageUrl, null, null)
+            } else {
+                ""
+            }
+            wv.evaluateJavascript(
+                "window.__pocketRisuSaveBlob && window.__pocketRisuSaveBlob(${JSONObject.quote(imageUrl)}, ${JSONObject.quote(guessed)})",
+                null,
+            )
+        } else {
+            downloads.fromWebView(imageUrl, wv.settings.userAgentString, null, null)
+        }
     }
 
     /** While a generation runs the renderer stays important even when the app
