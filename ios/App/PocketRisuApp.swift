@@ -116,6 +116,13 @@ struct RootView: View {
             if newPhase == .active {
                 refreshSettingsIfChanged()
                 GenerationTracker.shared.ensureLiveActivitiesIfNeeded()
+                if settings.serverURL != nil && availableUpdate == nil {
+                    Task {
+                        if let release = await UpdateChecker.checkAutomatically(force: false) {
+                            availableUpdate = release
+                        }
+                    }
+                }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
@@ -123,7 +130,7 @@ struct RootView: View {
         }
         .task(id: settings.serverURL != nil) {
             guard settings.serverURL != nil else { return }
-            availableUpdate = await UpdateChecker.checkAutomatically()
+            availableUpdate = await UpdateChecker.checkAutomatically(force: true)
         }
         .alert(
             "새 업데이트 있음 (\(availableUpdate?.tag ?? ""))",

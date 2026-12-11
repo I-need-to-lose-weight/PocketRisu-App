@@ -21,7 +21,7 @@ enum UpdateChecker {
 
     private static let latestAPI = URL(string: "https://api.github.com/repos/I-need-to-lose-weight/PocketRisu-App/releases/latest")!
     private static let releasesPage = URL(string: "https://github.com/I-need-to-lose-weight/PocketRisu-App/releases/latest")!
-    private static let cooldown: TimeInterval = 24 * 60 * 60
+    private static let resumeCooldown: TimeInterval = 30 * 60
     private static let lastCheckKey = "update_last_check_ts"
     private static let skippedTagKey = "update_skipped_tag"
 
@@ -29,11 +29,13 @@ enum UpdateChecker {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.0"
     }
 
-    /// Automatic background check on app launch (respects 24h cooldown and skipped tag).
-    static func checkAutomatically() async -> Release? {
-        let now = Date().timeIntervalSince1970
-        let last = UserDefaults.standard.double(forKey: lastCheckKey)
-        guard now - last >= cooldown else { return nil }
+    /// Automatic check on launch (`force: true`: always check) or foreground resume (30 min cooldown).
+    static func checkAutomatically(force: Bool = true) async -> Release? {
+        if !force {
+            let now = Date().timeIntervalSince1970
+            let last = UserDefaults.standard.double(forKey: lastCheckKey)
+            guard now - last >= resumeCooldown else { return nil }
+        }
         guard case .updateAvailable(let release) = await fetch() else { return nil }
         let skipped = UserDefaults.standard.string(forKey: skippedTagKey)
         if skipped == release.tag { return nil }

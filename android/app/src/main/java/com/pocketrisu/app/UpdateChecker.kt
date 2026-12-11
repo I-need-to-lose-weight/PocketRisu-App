@@ -40,7 +40,7 @@ object UpdateChecker {
     private const val TAG = "UpdateChecker"
     private const val LATEST_API = "https://api.github.com/repos/I-need-to-lose-weight/PocketRisu-App/releases/latest"
     private const val RELEASES_PAGE = "https://github.com/I-need-to-lose-weight/PocketRisu-App/releases/latest"
-    private const val CHECK_COOLDOWN_MS = 24L * 60 * 60 * 1000
+    private const val RESUME_COOLDOWN_MS = 30L * 60 * 1000
     private const val KEY_LAST_CHECK = "update_last_check_ms"
     private const val KEY_SKIPPED_TAG = "update_skipped_tag"
     private const val MAX_APK_BYTES = 100L * 1024 * 1024
@@ -75,11 +75,11 @@ object UpdateChecker {
         }
     }
 
-    /** Silent background check on app launch (respects 24h cooldown and skipped version). */
-    fun checkAutomatically(activity: Activity) {
+    /** Background check on launch (`force = true`: always check) or foreground resume (30 min cooldown). */
+    fun checkAutomatically(activity: Activity, force: Boolean = true) {
         val prefs = AppSettings.prefs(activity)
         val now = System.currentTimeMillis()
-        if (now - prefs.getLong(KEY_LAST_CHECK, 0L) < CHECK_COOLDOWN_MS) return
+        if (!force && now - prefs.getLong(KEY_LAST_CHECK, 0L) < RESUME_COOLDOWN_MS) return
         check(activity, manual = false, onStatus = null)
     }
 

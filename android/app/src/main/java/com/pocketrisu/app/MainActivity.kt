@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
     private var settings: AppSettings? = null
     private var skipNextLock = false
     private var needsLockOnResume = false
+    private var launchedUpdateCheckPending = true
     private lateinit var downloads: Downloads
 
     private var fileCallback: ValueCallback<Array<Uri>>? = null
@@ -170,9 +171,7 @@ class MainActivity : ComponentActivity() {
             showLockOverlay(promptBiometric = true)
         }
         UpdateChecker.cleanupOldApks(this)
-        if (settings?.serverUrl != null) {
-            UpdateChecker.checkAutomatically(this)
-        }
+        maybeCheckUpdate()
     }
 
     override fun onStart() {
@@ -210,6 +209,7 @@ class MainActivity : ComponentActivity() {
             needsLockOnResume = false
             dismissLockOverlay()
         }
+        maybeCheckUpdate()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -249,6 +249,7 @@ class MainActivity : ComponentActivity() {
             onUnlocked = {
                 needsLockOnResume = false
                 dismissLockOverlay()
+                maybeCheckUpdate()
             },
         )
         lockOverlay = view
@@ -262,6 +263,13 @@ class MainActivity : ComponentActivity() {
             rootFrame.removeView(it)
         }
         lockOverlay = null
+    }
+
+    private fun maybeCheckUpdate() {
+        if (lockOverlay != null || settings?.serverUrl == null) return
+        val force = launchedUpdateCheckPending
+        launchedUpdateCheckPending = false
+        UpdateChecker.checkAutomatically(this, force = force)
     }
 
     private fun openSettingsActivity() {
