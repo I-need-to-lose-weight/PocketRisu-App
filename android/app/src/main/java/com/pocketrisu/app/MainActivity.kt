@@ -52,14 +52,33 @@ import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_SKIP_LOCK_ONCE = "skip_lock_once"
+        private const val TAG = "PocketRisu"
+        private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+        private const val BACK_PRESS_WINDOW_MS = 2000L
+        private val IN_APP_DOMAINS = listOf(
+            "google.com", "googleusercontent.com", "gstatic.com",
+            "cloudflareaccess.com", "github.com", "discord.com",
+            "microsoftonline.com", "appleid.apple.com",
+            "risuai.xyz", "sionyw.com",
+        )
+    }
+
+    private lateinit var rootFrame: FrameLayout
     private lateinit var container: FrameLayout
     private var webView: WebView? = null
     private var errorOverlay: LinearLayout? = null
     private var errorDetail: TextView? = null
+    private var popupOverlay: LinearLayout? = null
+    private var popupWebView: WebView? = null
+    private var lockOverlay: PinLockView? = null
     private var pageLoadFailed = false
     private var pendingOpenJobId: String? = null
     private var lastBackPressedAt = 0L
     private var settings: AppSettings? = null
+    private var skipNextLock = false
+    private var needsLockOnResume = false
     private lateinit var downloads: Downloads
 
     private var fileCallback: ValueCallback<Array<Uri>>? = null
@@ -82,21 +101,39 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
+        AppLock.applySecureFlag(this)
         downloads = Downloads(applicationContext)
 
         container = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        rootFrame = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            addView(container, FrameLayout.LayoutParams(MATCH, MATCH))
+        }
         // Edge to edge: keep the page clear of the bars, the cutout and the keyboard.
-        ViewCompat.setOnApplyWindowInsetsListener(container) { v, insets ->
+        ViewCompat.setOnApplyWindowInsetsListener(rootFrame) { v, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime()
             )
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             WindowInsetsCompat.CONSUMED
         }
-        setContentView(container)
+        setContentView(rootFrame)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (lockOverlay != null) {
+                    moveTaskToBack(true)
+                    return
+                }
+                if (popupOverlay != null) {
+                    val pwv = popupWebView
+                    if (pwv != null && pwv.canGoBack()) {
+                        pwv.goBack()
+                    } else {
+                        closePopup()
+                    }
+                    return
+                }
                 val wv = webView
                 // Never finish: the page (and a generation in it) lives in this activity.
                 if (wv != null && wv.canGoBack()) {
@@ -124,10 +161,14 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
+            skipNextLock = true
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
         showPage()
+        if (AppLock.isEnabled(this) && !intent.getBooleanExtra(EXTRA_SKIP_LOCK_ONCE, false)) {
+            showLockOverlay(promptBiometric = true)
+        }
         UpdateChecker.cleanupOldApks(this)
         if (settings?.serverUrl != null) {
             UpdateChecker.checkAutomatically(this)
@@ -141,22 +182,43 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         GenerationTracker.appVisible = false
+        lockOverlay?.cancelBiometric()
+        if (AppLock.isEnabled(this) && !skipNextLock) {
+            needsLockOnResume = true
+            showLockOverlay(promptBiometric = false)
+        }
         super.onStop()
     }
 
     override fun onResume() {
         super.onResume()
+        AppLock.applySecureFlag(this)
         UpdateChecker.resumePendingInstallIfPermitted(this)
         // Back from 설정 with a new address or option: stop old jobs and start the page over.
         if (AppSettings.load(this) != settings) {
             GenerationTracker.pageWasLost(allowRecovery = false)
             showPage()
         }
+        if (skipNextLock) {
+            skipNextLock = false
+            needsLockOnResume = false
+            dismissLockOverlay()
+        } else if (needsLockOnResume && AppLock.isEnabled(this)) {
+            needsLockOnResume = false
+            showLockOverlay(promptBiometric = true)
+        } else if (!AppLock.isEnabled(this)) {
+            needsLockOnResume = false
+            dismissLockOverlay()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_SKIP_LOCK_ONCE, false)) {
+            skipNextLock = true
+            needsLockOnResume = false
+        }
         val jobId = intent.getStringExtra(GenerationTracker.EXTRA_OPEN_JOB_ID)
         if (!jobId.isNullOrEmpty()) openChatInPage(jobId)
     }
@@ -164,9 +226,50 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         GenerationTracker.onRunningChanged = null
         GenerationTracker.onStopRequested = null
+        closePopup()
+        dismissLockOverlay()
         downloads.shutdown()
         destroyWebView()
         super.onDestroy()
+    }
+
+    private fun showLockOverlay(promptBiometric: Boolean) {
+        val existing = lockOverlay
+        if (existing != null) {
+            if (promptBiometric) existing.triggerBiometricIfAllowed()
+            return
+        }
+        val view = PinLockView(
+            activity = this,
+            mode = PinLockView.Mode.UNLOCK,
+            titleText = "PocketRisu 잠금",
+            subtitleText = "PIN 4자리를 입력해 잠금을 해제하세요.",
+            allowBiometric = AppLock.isBiometricEnabled(this),
+            allowCancel = false,
+            onUnlocked = {
+                needsLockOnResume = false
+                dismissLockOverlay()
+            },
+        )
+        lockOverlay = view
+        rootFrame.addView(view, FrameLayout.LayoutParams(MATCH, MATCH))
+        if (promptBiometric) view.triggerBiometricIfAllowed()
+    }
+
+    private fun dismissLockOverlay() {
+        lockOverlay?.let {
+            it.cancelBiometric()
+            rootFrame.removeView(it)
+        }
+        lockOverlay = null
+    }
+
+    private fun openSettingsActivity() {
+        skipNextLock = true
+        startActivity(
+            Intent(this, SettingsActivity::class.java)
+                .putExtra(SettingsActivity.EXTRA_ALREADY_UNLOCKED, lockOverlay == null)
+        )
     }
 
     // ---- page ----
@@ -303,14 +406,38 @@ class MainActivity : ComponentActivity() {
                 view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message?,
             ): Boolean {
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                val popup = WebView(this@MainActivity)
+                closePopup()
+                val popup = WebView(this@MainActivity).apply {
+                    setBackgroundColor(Color.BLACK)
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.javaScriptCanOpenWindowsAutomatically = true
+                    ChromeIdentity.apply(settings)
+                }
+                CookieManager.getInstance().setAcceptThirdPartyCookies(popup, true)
+
                 val cleanup = Handler(Looper.getMainLooper())
-                var handled = false
-                fun finishPopup() {
-                    if (handled) return
-                    handled = true
+                var mounted = false
+                var closed = false
+                fun finishUnmounted() {
+                    if (closed || mounted) return
+                    closed = true
                     cleanup.removeCallbacksAndMessages(null)
                     popup.destroy()
+                }
+                fun mountInAppPopup() {
+                    if (mounted || closed) return
+                    mounted = true
+                    cleanup.removeCallbacksAndMessages(null)
+                    showPopupWebView(popup)
+                }
+
+                popup.webChromeClient = object : WebChromeClient() {
+                    override fun onCloseWindow(window: WebView?) {
+                        closed = true
+                        cleanup.removeCallbacksAndMessages(null)
+                        closePopup()
+                    }
                 }
                 popup.webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
@@ -318,15 +445,27 @@ class MainActivity : ComponentActivity() {
                         if (url.toString() == "about:blank") return false
                         val scheme = url.scheme?.lowercase()
                         if (scheme in setOf("http", "https") && isInApp(url, home)) {
-                            view.loadUrl(url.toString())
-                        } else {
-                            openOutside(url)
+                            // Keep window.opener alive for Risu Account / Google OAuth web_message popups.
+                            mountInAppPopup()
+                            return false
                         }
-                        finishPopup()
+                        if (scheme == "risuai") {
+                            // OAuth callback handled by web_message; ignore custom scheme navigation.
+                            return true
+                        }
+                        openOutside(url)
+                        if (mounted) closePopup() else finishUnmounted()
                         return true
                     }
+
+                    override fun onPageStarted(v: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                        val parsed = url?.let { try { Uri.parse(it) } catch (_: Exception) { null } } ?: return
+                        if (parsed.scheme in setOf("http", "https") && isInApp(parsed, home)) {
+                            mountInAppPopup()
+                        }
+                    }
                 }
-                cleanup.postDelayed({ finishPopup() }, 5_000)
+                cleanup.postDelayed({ finishUnmounted() }, 8_000)
                 transport.webView = popup
                 resultMsg.sendToTarget()
                 return true
@@ -338,6 +477,7 @@ class MainActivity : ComponentActivity() {
                 fileCallback?.onReceiveValue(null)
                 fileCallback = callback
                 val intent = buildFileChooserIntent(params)
+                skipNextLock = true
                 return try {
                     pickFiles.launch(intent)
                     true
@@ -346,6 +486,7 @@ class MainActivity : ComponentActivity() {
                         pickFiles.launch(params.createIntent())
                         true
                     } catch (_: ActivityNotFoundException) {
+                        skipNextLock = false
                         fileCallback = null
                         false
                     }
@@ -367,6 +508,7 @@ class MainActivity : ComponentActivity() {
                 } else {
                     pendingPermission?.deny()
                     pendingPermission = request
+                    skipNextLock = true
                     askMicrophone.launch(Manifest.permission.RECORD_AUDIO)
                 }
             }
@@ -467,6 +609,48 @@ class MainActivity : ComponentActivity() {
             "window.__pocketRisuOpenChat && window.__pocketRisuOpenChat(${JSONObject.quote(jobId)})",
             null,
         )
+    }
+
+    private fun showPopupWebView(popup: WebView) {
+        closePopup()
+        popupWebView = popup
+        val density = resources.displayMetrics.density
+        val padH = (16 * density).toInt()
+        val padV = (10 * density).toInt()
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(0xFF161B26.toInt())
+            setPadding(padH, padV, padH, padV)
+            addView(TextView(context).apply {
+                text = "로그인 / 인증"
+                setTextColor(Color.WHITE)
+                textSize = 15f
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(Button(context).apply {
+                text = "닫기"
+                setOnClickListener { closePopup() }
+            })
+        }
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.BLACK)
+            addView(header, LinearLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(popup, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        }
+        popupOverlay = wrapper
+        val insertIndex = if (lockOverlay != null) rootFrame.indexOfChild(lockOverlay) else rootFrame.childCount
+        rootFrame.addView(wrapper, insertIndex, FrameLayout.LayoutParams(MATCH, MATCH))
+    }
+
+    private fun closePopup() {
+        popupOverlay?.let { rootFrame.removeView(it) }
+        popupOverlay = null
+        popupWebView?.let {
+            it.stopLoading()
+            it.destroy()
+        }
+        popupWebView = null
     }
 
     private fun destroyWebView() {
@@ -595,7 +779,7 @@ class MainActivity : ComponentActivity() {
                 })
                 addView(Button(context).apply {
                     text = "설정 열기"
-                    setOnClickListener { startActivity(Intent(context, SettingsActivity::class.java)) }
+                    setOnClickListener { openSettingsActivity() }
                 }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     marginStart = 24
                 })
@@ -614,30 +798,40 @@ class MainActivity : ComponentActivity() {
         val pad = (24 * resources.displayMetrics.density).toInt()
         setPadding(pad, pad, pad, pad)
         addView(TextView(context).apply {
-            text = "PocketRisu 서버 연결"
+            text = "PocketRisu / RisuAI 연결"
             textSize = 20f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
         })
         addView(TextView(context).apply {
-            text = "본인의 PocketRisu 서버 주소를 입력하세요.\n(예: https://risu.example.com 또는 http://192.168.0.10:6001)"
+            text = "PocketRisu 서버 주소 또는 원본 RisuAI(https://risuai.xyz) 주소를 입력하세요.\n(예: https://risu.example.com 또는 http://192.168.0.10:6001)"
             setTextColor(Color.LTGRAY)
             gravity = Gravity.CENTER
             setPadding(0, pad / 2, 0, pad)
         })
         val input = EditText(context).apply {
             setText(AppSettings.rawServer(context))
-            hint = "https://risu.example.com"
+            hint = "https://risu.example.com 또는 https://risuai.xyz"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             isSingleLine = true
             setTextColor(Color.WHITE)
             setHintTextColor(Color.GRAY)
         }
         addView(input, LinearLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(Button(context).apply {
+            text = "risuai.xyz (원본 RisuAI) 바로 연결"
+            isAllCaps = false
+            setOnClickListener {
+                AppSettings.prefs(context).edit().putString(AppSettings.KEY_SERVER, "https://risuai.xyz").apply()
+                showPage()
+            }
+        }, LinearLayout.LayoutParams(MATCH, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = pad / 2
+        })
         addView(LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(0, pad, 0, 0)
+            setPadding(0, pad / 2, 0, 0)
             addView(Button(context).apply {
                 text = "연결"
                 setOnClickListener {
@@ -652,21 +846,10 @@ class MainActivity : ComponentActivity() {
             })
             addView(Button(context).apply {
                 text = "설정"
-                setOnClickListener { startActivity(Intent(context, SettingsActivity::class.java)) }
+                setOnClickListener { openSettingsActivity() }
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 marginStart = pad / 2
             })
         })
-    }
-
-    private companion object {
-        const val TAG = "PocketRisu"
-        const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
-        const val BACK_PRESS_WINDOW_MS = 2000L
-        val IN_APP_DOMAINS = listOf(
-            "google.com", "googleusercontent.com", "gstatic.com",
-            "cloudflareaccess.com", "github.com", "discord.com",
-            "microsoftonline.com", "appleid.apple.com",
-        )
     }
 }

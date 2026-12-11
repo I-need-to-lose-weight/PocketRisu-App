@@ -134,11 +134,13 @@ struct WebView: UIViewRepresentable {
         // MARK: Navigation
 
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            guard webView === self.webView else { return }
             onLoadError(nil)
             onLoadingChanged(false)
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard webView === self.webView else { return }
             onLoadError(nil)
             onLoadingChanged(false)
             if let jobId = pendingOpenJobId {
@@ -148,11 +150,13 @@ struct WebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            guard webView === self.webView else { return }
             onLoadingChanged(false)
             handleNavigationError(error)
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            guard webView === self.webView else { return }
             onLoadingChanged(false)
             handleNavigationError(error)
         }
@@ -175,6 +179,10 @@ struct WebView: UIViewRepresentable {
                 decisionHandler(.allow); return
             }
             if !["http", "https", "about", "blob", "data", "javascript"].contains(scheme) {
+                if scheme == "risuai" {
+                    // OAuth web_message callback (sionyw.com); handled via postMessage.
+                    decisionHandler(.cancel); return
+                }
                 // mailto:, tel:, other apps
                 UIApplication.shared.open(url)
                 decisionHandler(.cancel); return
@@ -212,6 +220,7 @@ struct WebView: UIViewRepresentable {
             "google.com", "googleusercontent.com", "gstatic.com",
             "cloudflareaccess.com", "github.com", "discord.com",
             "microsoftonline.com", "appleid.apple.com",
+            "risuai.xyz", "sionyw.com",
         ]
 
         private func isInApp(_ url: URL) -> Bool {
@@ -224,10 +233,37 @@ struct WebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                      for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-            if let url = navigationAction.request.url {
-                if isInApp(url) { webView.load(navigationAction.request) } else { UIApplication.shared.open(url) }
+            if let url = navigationAction.request.url, url.absoluteString != "about:blank" {
+                let scheme = url.scheme?.lowercased() ?? ""
+                if !["http", "https"].contains(scheme) || !isInApp(url) {
+                    UIApplication.shared.open(url)
+                    return nil
+                }
             }
-            return nil
+            // Keep window.opener alive inside a modal WKWebView for Risu Account / OAuth web_message popups.
+            let popup = WKWebView(frame: .zero, configuration: configuration)
+            popup.uiDelegate = self
+            popup.navigationDelegate = self
+            popup.isOpaque = false
+            popup.backgroundColor = .black
+            let hostVC = PopupWebViewController(webView: popup)
+            let nav = UINavigationController(rootViewController: hostVC)
+            nav.modalPresentationStyle = .pageSheet
+            present(nav) {}
+            return popup
+        }
+
+        func webViewDidClose(_ webView: WKWebView) {
+            if webView !== self.webView {
+                var responder: UIResponder? = webView
+                while let next = responder?.next {
+                    if let vc = next as? UIViewController {
+                        vc.dismiss(animated: true)
+                        return
+                    }
+                    responder = next
+                }
+            }
         }
 
         // MARK: JavaScript dialogs (otherwise alert/confirm/prompt silently do nothing)
@@ -366,5 +402,43 @@ private final class WeakMessageHandler: NSObject, WKScriptMessageHandler {
     init(_ target: WKScriptMessageHandler) { self.target = target }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         target?.userContentController(controller, didReceive: message)
+    }
+}
+
+/// Hosts OAuth / Risu Account `window.open` popups while preserving `window.opener.postMessage`.
+@MainActor
+private final class PopupWebViewController: UIViewController {
+    private let popupWebView: WKWebView
+
+    init(webView: WKWebView) {
+        self.popupWebView = webView
+        super.init(nibName: nil, bundle: nil)
+        self.title = "로그인 / 인증"
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+        navigationItem.rightBarButtonItem = UIBarButtonItem(
+            title: "닫기",
+            style: .done,
+            target: self,
+            action: #selector(closeTapped)
+        )
+        popupWebView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(popupWebView)
+        NSLayoutConstraint.activate([
+            popupWebView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            popupWebView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            popupWebView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            popupWebView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+    }
+
+    @objc private func closeTapped() {
+        dismiss(animated: true)
     }
 }

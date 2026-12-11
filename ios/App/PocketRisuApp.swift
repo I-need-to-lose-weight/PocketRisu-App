@@ -291,11 +291,11 @@ private struct LiquidGlassSetupView: View {
                 Circle().fill(Color(red: 0.204, green: 0.827, blue: 0.600)).frame(width: 8, height: 8)
                 Circle().fill(Color(red: 0.545, green: 0.361, blue: 0.965)).frame(width: 8, height: 8)
             }
-            Text(isInitialSetup ? "PocketRisu 시작하기" : "PocketRisu 설정")
+            Text(isInitialSetup ? "PocketRisu / RisuAI 시작하기" : "PocketRisu 설정")
                 .font(.largeTitle.weight(.bold))
                 .foregroundStyle(.white)
             Text(isInitialSetup
-                 ? "연결할 PocketRisu 서버 주소를 한 번만 입력하면\n다음부터는 바로 채팅 화면으로 열립니다."
+                 ? "PocketRisu 서버 주소 또는 원본 RisuAI(risuai.xyz)를 입력하면\n다음부터는 바로 채팅 화면으로 열립니다."
                  : "홈 화면 아이콘 길게 누르기 또는 Cmd+, 로 언제든 열 수 있습니다.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -310,7 +310,7 @@ private struct LiquidGlassSetupView: View {
                 .font(.headline)
                 .foregroundStyle(.white)
 
-            TextField("https://risu.example.com", text: $serverText)
+            TextField("https://risu.example.com 또는 https://risuai.xyz", text: $serverText)
                 .keyboardType(.URL)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -325,7 +325,17 @@ private struct LiquidGlassSetupView: View {
                 )
                 .foregroundStyle(.white)
 
-            Text("예: https://risu.example.com 또는 http://192.168.0.10:6001")
+            Button {
+                serverText = "https://risuai.xyz"
+                if isInitialSetup { save() }
+            } label: {
+                Label("risuai.xyz (원본 RisuAI) 바로 연결", systemImage: "sparkles")
+                    .font(.subheadline.weight(.medium))
+                    .frame(maxWidth: .infinity)
+            }
+            .liquidGlassButton()
+
+            Text("예: https://risu.example.com, https://risuai.xyz 또는 http://192.168.0.10:6001")
                 .font(.caption)
                 .foregroundStyle(.secondary)
 

@@ -341,19 +341,22 @@ object GenerationTracker {
     }
 
     private fun build(job: Job): Notification {
-        val preview = flatten(job.preview)
+        val hidePreview = AppLock.shouldHideNotificationPreview(app)
+        val preview = if (hidePreview) "" else flatten(job.preview)
         val stageMessage = when (job.phase) {
             Phase.PREPARING -> "프롬프트와 로어북을 준비하는 중이에요…"
             Phase.MEMORY -> "메모리(기억)를 정리하는 중이에요…"
             Phase.THINKING -> "모델이 생각하는 중이에요…"
+            Phase.WRITING -> "응답을 생성하는 중이에요…"
             Phase.EXTRAS -> "Lightboard 후처리를 진행하는 중이에요…"
             Phase.RECONNECTING -> "페이지를 다시 불러오는 중이에요…"
             else -> "응답을 기다리는 중이에요…"
         }
-        val showPreview = job.phase == Phase.WRITING || (job.phase == Phase.EXTRAS && preview.isNotEmpty())
+        val showPreview = !hidePreview && (job.phase == Phase.WRITING || (job.phase == Phase.EXTRAS && preview.isNotEmpty()))
         val body = if (showPreview) preview.ifEmpty { stageMessage } else stageMessage
         val collapsedBody = if (body.length > 80) "…${body.takeLast(79)}" else body
-        val title = if (job.title.isNotEmpty()) "${job.title} · ${job.phase.title}" else job.phase.title
+        val displayTitle = if (hidePreview) "" else job.title
+        val title = if (displayTitle.isNotEmpty()) "$displayTitle · ${job.phase.title}" else job.phase.title
         val sub = buildSubText(job)
 
         val b = NotificationCompat.Builder(app, PocketRisuApp.CHANNEL_LIVE)
@@ -409,10 +412,12 @@ object GenerationTracker {
 
     private fun notifyFinished(job: Job, phase: Phase) {
         if (!canNotify()) return
-        val tail = flatten(job.preview)
+        val hidePreview = AppLock.shouldHideNotificationPreview(app)
+        val tail = if (hidePreview) "" else flatten(job.preview)
         val body = if (tail.isEmpty()) "탭해서 확인하세요." else tail.takeLast(160)
         val statusLabel = if (phase == Phase.DONE) "응답 완료" else "생성 실패"
-        val title = if (job.title.isNotEmpty()) "${job.title} · $statusLabel" else statusLabel
+        val displayTitle = if (hidePreview) "" else job.title
+        val title = if (displayTitle.isNotEmpty()) "$displayTitle · $statusLabel" else statusLabel
         val subParts = mutableListOf<String>()
         if (job.model.isNotEmpty()) subParts.add(job.model)
         if (job.chars > 0) subParts.add(formatChars(job.chars))

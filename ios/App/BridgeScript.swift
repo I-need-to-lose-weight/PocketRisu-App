@@ -419,19 +419,32 @@ enum BridgeScript {
         const idx = rawIdx !== null ? Number(rawIdx) : -1;
         if (!Number.isNaN(idx) && idx >= bestIdx) { bestIdx = idx; best = el; }
       }
-      const hasError = !!best.querySelector('.risu-error');
+      const hasError = !!best.querySelector('.risu-error, .x-risu-risu-error');
       const bodyEl = best.querySelector('.chattext') || best;
       const hasThoughts = !!bodyEl.querySelector('details');
       let text = '';
       try {
         const clone = bodyEl.cloneNode(true);
-        clone.querySelectorAll('details, .risu-error, script, style, button').forEach((n) => n.remove());
+        clone.querySelectorAll('details, .risu-error, .x-risu-risu-error, script, style, button').forEach((n) => n.remove());
         text = (clone.textContent || '').replace(/\s+/g, ' ').trim();
       } catch (e) {}
       let name = '';
       const nameEl = best.querySelector('span.text-lg, span.text-xl');
       if (nameEl) name = (nameEl.textContent || '').trim();
       return { idx: bestIdx, text, name, hasThoughts, hasError };
+    };
+
+    const readCharacterTitle = () => {
+      try {
+        const nodes = document.querySelectorAll('.risu-chat');
+        for (let i = nodes.length - 1; i >= 0; i--) {
+          const el = nodes[i];
+          const nameEl = el.querySelector('span.text-lg, span.text-xl');
+          const n = nameEl ? (nameEl.textContent || '').trim() : '';
+          if (n && !el.querySelector('.justify-end')) return n;
+        }
+      } catch (e) {}
+      return '';
     };
 
     const emitProgress = (force) => {
@@ -498,7 +511,7 @@ enum BridgeScript {
             endTimer: null,
             pollTimer: setInterval(() => { check(); emitProgress(false); }, 1000),
           };
-          post({ type: 'start', jobId: active.jobId, model: '', title: '', stage });
+          post({ type: 'start', jobId: active.jobId, model: '', title: readCharacterTitle(), stage });
           keepAlive.update();
         } else {
           if (active.endTimer) { clearTimeout(active.endTimer); active.endTimer = null; }
